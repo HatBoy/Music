@@ -11,7 +11,7 @@ export type ViewTab = 'studio' | 'library';
 
 export type ScoreLayoutMode = 'continuous' | 'single' | 'spread';
 
-export type AnnotationTool = 'none' | 'pen' | 'highlighter' | 'breath' | 'eraser';
+export type AnnotationTool = 'none' | 'pen' | 'highlighter' | 'breath' | 'text' | 'eraser';
 
 export interface NormalizedPoint {
   x: number; // 0..1 relative to page width
@@ -20,10 +20,11 @@ export interface NormalizedPoint {
 
 export interface AnnotationStroke {
   id: string;
-  tool: 'pen' | 'highlighter' | 'breath';
+  tool: 'pen' | 'highlighter' | 'breath' | 'text';
   color: string;
   width: number; // relative to 1000px base width
   points: NormalizedPoint[];
+  text?: string; // text content when tool === 'text'
 }
 
 export interface RehearsalPiece {
@@ -78,6 +79,7 @@ export interface TakeSegment {
   durationSec: number;
   pdfPage: number;
   scrollRatio: number;
+  needsMirrorDisplay?: boolean;
   createdAt: number;
 }
 

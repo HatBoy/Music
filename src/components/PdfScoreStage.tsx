@@ -21,7 +21,9 @@ import {
   RotateCcw,
   ScrollText,
   Trash2,
+  Type,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -94,7 +96,15 @@ interface PdfPageCanvasProps {
   penColor: string;
   strokes: AnnotationStroke[];
   onAddStroke: (pageNumber: number, stroke: AnnotationStroke) => void;
+  onUpdateStroke: (pageNumber: number, strokeId: string, patch: Partial<AnnotationStroke>) => void;
   onDeleteStroke: (pageNumber: number, strokeId: string) => void;
+}
+
+interface PendingTextDraft {
+  point: NormalizedPoint;
+  strokeId?: string;
+  color: string;
+  value: string;
 }
 
 function PdfPageCanvas({
@@ -106,16 +116,36 @@ function PdfPageCanvas({
   penColor,
   strokes,
   onAddStroke,
+  onUpdateStroke,
   onDeleteStroke,
 }: PdfPageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const textInputRef = useRef<HTMLInputElement | null>(null);
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>({
     width: 620,
     height: 876,
   });
   const [draftStroke, setDraftStroke] = useState<AnnotationStroke | null>(null);
+  const [pendingTextDraft, setPendingTextDraft] = useState<PendingTextDraft | null>(null);
   const drawingRef = useRef(false);
+
+  // Close active text draft when switching away from the text tool
+  useEffect(() => {
+    if (tool !== 'text') {
+      setPendingTextDraft(null);
+    }
+  }, [tool]);
+
+  // Focus text input whenever a text draft popover opens
+  useEffect(() => {
+    if (pendingTextDraft) {
+      const id = window.requestAnimationFrame(() => {
+        textInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [pendingTextDraft?.point.x, pendingTextDraft?.point.y, pendingTextDraft?.strokeId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -175,11 +205,52 @@ function PdfPageCanvas({
     };
   };
 
+  const commitTextDraft = useCallback(
+    (draft: PendingTextDraft | null) => {
+      if (!draft) return;
+      const trimmed = draft.value.trim();
+      if (draft.strokeId) {
+        if (trimmed) {
+          onUpdateStroke(pageNumber, draft.strokeId, { text: trimmed, color: draft.color });
+        } else {
+          onDeleteStroke(pageNumber, draft.strokeId);
+        }
+      } else if (trimmed) {
+        onAddStroke(pageNumber, {
+          id: uid('st'),
+          tool: 'text',
+          color: draft.color,
+          width: 24,
+          points: [draft.point],
+          text: trimmed,
+        });
+      }
+      setPendingTextDraft(null);
+    },
+    [onAddStroke, onDeleteStroke, onUpdateStroke, pageNumber]
+  );
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (tool === 'none' || tool === 'eraser') return;
+    const pt = getNormalizedPoint(e);
+
+    // Tap anywhere to place a basic text note
+    if (tool === 'text') {
+      e.preventDefault();
+      if (pendingTextDraft) {
+        commitTextDraft(pendingTextDraft);
+        return;
+      }
+      setPendingTextDraft({
+        point: pt,
+        color: penColor,
+        value: '',
+      });
+      return;
+    }
+
     e.preventDefault();
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
-    const pt = getNormalizedPoint(e);
 
     // One-tap choral breath mark stamp (V)
     if (tool === 'breath') {
@@ -229,12 +300,33 @@ function PdfPageCanvas({
   };
 
   const allStrokes = draftStroke ? [...strokes, draftStroke] : strokes;
+  const textNotes = strokes.filter((s) => s.tool === 'text' && s.points[0] && s.text);
+  const textFontSize = Math.max(12, Math.min(20, Math.round(pageSize.width * 0.024)));
+  const popoverWidth = Math.min(236, Math.max(180, pageSize.width - 16));
+  const popoverLeft = pendingTextDraft
+    ? Math.max(
+        8,
+        Math.min(
+          pageSize.width - popoverWidth - 8,
+          pendingTextDraft.point.x * pageSize.width - 20
+        )
+      )
+    : 8;
+  const popoverTop = pendingTextDraft
+    ? Math.max(
+        8,
+        Math.min(pageSize.height - 96, pendingTextDraft.point.y * pageSize.height - 18)
+      )
+    : 8;
+
   const cursorClass =
     tool === 'none'
       ? 'pointer-events-none'
       : tool === 'eraser'
         ? 'cursor-pointer'
-        : 'cursor-crosshair touch-none';
+        : tool === 'text'
+          ? 'cursor-text'
+          : 'cursor-crosshair touch-none';
 
   return (
     <div
@@ -258,6 +350,8 @@ function PdfPageCanvas({
         className={`absolute inset-0 h-full w-full ${cursorClass}`}
       >
         {allStrokes.map((stroke) => {
+          if (stroke.tool === 'text') return null;
+
           if (stroke.tool === 'breath' && stroke.points[0]) {
             const cx = stroke.points[0].x * 1000;
             const cy = stroke.points[0].y * 1414;
@@ -307,6 +401,132 @@ function PdfPageCanvas({
           );
         })}
       </svg>
+
+      {/* Undistorted HTML text note overlay */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {textNotes.map((note) => {
+          const pt = note.points[0];
+          const isEditingThis = pendingTextDraft?.strokeId === note.id;
+          if (isEditingThis) return null;
+          const interactive = tool === 'eraser' || tool === 'text';
+
+          const alignRight = pt.x > 0.72;
+          return (
+            <button
+              key={note.id}
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                if (tool === 'eraser') {
+                  onDeleteStroke(pageNumber, note.id);
+                } else if (tool === 'text') {
+                  setPendingTextDraft({
+                    point: pt,
+                    strokeId: note.id,
+                    color: note.color,
+                    value: note.text ?? '',
+                  });
+                }
+              }}
+              style={{
+                ...(alignRight
+                  ? { right: `${Math.max(1.5, (1 - pt.x) * 100)}%` }
+                  : { left: `${Math.max(1.5, pt.x * 100)}%` }),
+                top: `${Math.max(3, Math.min(97, pt.y * 100))}%`,
+                color: note.color,
+                fontSize: `${textFontSize}px`,
+                maxWidth: '48%',
+              }}
+              className={`absolute -translate-y-1/2 rounded px-1.5 py-0.5 text-left font-semibold leading-snug break-words bg-[#FAFBFD]/88 shadow-[0_1px_3px_rgba(28,25,23,0.14)] ring-1 ring-stone-900/[0.08] ${
+                interactive
+                  ? tool === 'eraser'
+                    ? 'pointer-events-auto cursor-pointer hover:ring-red-500/70 hover:bg-red-50/90'
+                    : 'pointer-events-auto cursor-text hover:ring-[#3B5BDB]/60'
+                  : 'pointer-events-none'
+              }`}
+            >
+              {note.text}
+            </button>
+          );
+        })}
+
+        {/* Compact inline text input popover */}
+        {pendingTextDraft && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: `${popoverLeft}px`,
+              top: `${popoverTop}px`,
+              width: `${popoverWidth}px`,
+            }}
+            className="pointer-events-auto absolute z-20 rounded-xl border border-stone-900/[0.14] dark:border-white/[0.16] bg-[#FDFBF7] dark:bg-[#161B22] p-2 shadow-xl"
+          >
+            <input
+              ref={textInputRef}
+              type="text"
+              value={pendingTextDraft.value}
+              onChange={(e) =>
+                setPendingTextDraft((prev) => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitTextDraft(pendingTextDraft);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setPendingTextDraft(null);
+                }
+              }}
+              placeholder="输入乐谱备注..."
+              maxLength={48}
+              className="w-full rounded-lg border border-stone-900/[0.14] dark:border-white/[0.14] bg-white dark:bg-[#0E1116] px-2.5 py-1.5 text-xs text-stone-900 dark:text-slate-100 placeholder:text-stone-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#3B5BDB] dark:focus:border-[#4F6DF5]"
+            />
+            <div className="mt-1.5 flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 pl-0.5">
+                {[
+                  { hex: '#DC2626', label: '红字' },
+                  { hex: '#2563EB', label: '蓝字' },
+                  { hex: '#111827', label: '墨黑' },
+                ].map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    aria-label={c.label}
+                    onClick={() =>
+                      setPendingTextDraft((prev) => (prev ? { ...prev, color: c.hex } : null))
+                    }
+                    className={`h-4 w-4 rounded-full transition-transform ${
+                      pendingTextDraft.color === c.hex
+                        ? 'ring-2 ring-stone-900 dark:ring-white ring-offset-1 ring-offset-[#FDFBF7] dark:ring-offset-[#161B22] scale-110'
+                        : ''
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingTextDraft(null)}
+                  aria-label="取消输入"
+                  className="min-h-[30px] inline-flex items-center justify-center rounded-md px-2 text-xs text-stone-500 hover:bg-stone-900/[0.06] dark:text-slate-400 dark:hover:bg-white/[0.06]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commitTextDraft(pendingTextDraft)}
+                  className="min-h-[30px] inline-flex items-center gap-1 rounded-md bg-stone-900 hover:bg-stone-800 text-white dark:bg-slate-100 dark:text-stone-900 dark:hover:bg-white px-2.5 text-xs font-medium transition-colors"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>确定</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Quiet corner page index */}
       <div className="pointer-events-none absolute bottom-2 right-3 text-[11px] font-mono-tabular text-slate-400">
@@ -656,6 +876,17 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
       [annotationsByPage, onUpdateAnnotations]
     );
 
+    const handleUpdateStroke = useCallback(
+      (pageNum: number, strokeId: string, patch: Partial<AnnotationStroke>) => {
+        const existing = annotationsByPage[pageNum] ?? [];
+        onUpdateAnnotations(
+          pageNum,
+          existing.map((s) => (s.id === strokeId ? { ...s, ...patch } : s))
+        );
+      },
+      [annotationsByPage, onUpdateAnnotations]
+    );
+
     const handleDeleteStroke = useCallback(
       (pageNum: number, strokeId: string) => {
         const existing = annotationsByPage[pageNum] ?? [];
@@ -703,9 +934,11 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
           ? '荧光'
           : annotationTool === 'breath'
             ? '换气V'
-            : annotationTool === 'eraser'
-              ? '擦除'
-              : '标注';
+            : annotationTool === 'text'
+              ? '文字'
+              : annotationTool === 'eraser'
+                ? '擦除'
+                : '标注';
 
     const handleToggleAnnotationBar = () => {
       setScrollPopoverOpen(false);
@@ -1175,6 +1408,7 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
                     { id: 'pen', label: '画笔', icon: PenTool },
                     { id: 'highlighter', label: '荧光', icon: Highlighter },
                     { id: 'breath', label: '换气V', icon: null },
+                    { id: 'text', label: '文字', icon: Type },
                     { id: 'eraser', label: '擦除', icon: Eraser },
                   ] as const
                 ).map((item) => {
@@ -1203,7 +1437,7 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
                   );
                 })}
 
-                {annotationTool === 'pen' && (
+                {(annotationTool === 'pen' || annotationTool === 'text') && (
                   <div className="flex items-center gap-1.5 ml-1.5 pl-2 border-l border-stone-900/[0.1] dark:border-white/[0.08]">
                     {[
                       { hex: '#DC2626', label: '红笔' },
@@ -1332,6 +1566,7 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
                   penColor={penColor}
                   strokes={annotationsByPage[pageNum] ?? []}
                   onAddStroke={handleAddStroke}
+                  onUpdateStroke={handleUpdateStroke}
                   onDeleteStroke={handleDeleteStroke}
                 />
               ))}

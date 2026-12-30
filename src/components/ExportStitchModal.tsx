@@ -294,7 +294,9 @@ export function ExportStitchModal({
                   autoPlay
                   playsInline
                   onEnded={handleSegmentEnded}
-                  className="aspect-video w-full object-contain bg-black"
+                  className={`aspect-video w-full object-contain bg-black ${
+                    currentSegment.needsMirrorDisplay ? '-scale-x-100' : ''
+                  }`}
                 />
                 <div className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/70 px-2.5 py-1 text-xs font-mono-tabular text-slate-100">
                   正在播放：分段 {activeSegIdx + 1} / {segments.length} ·{' '}

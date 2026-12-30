@@ -10,11 +10,13 @@ import type {
 import { getBestRecorderMimeType, uid } from '../utils/format';
 import {
   configureMobileAudioSession,
+  createMirroredVideoStream,
   createResilientMediaRecorder,
   resumeAudioContextSafely,
   startMediaRecorderCompat,
   stopMediaRecorderCompat,
   waitForLiveVideoFrame,
+  type MirroredVideoStreamHandle,
   type MobileAudioSessionMode,
 } from '../utils/mobilePlatform';
 
@@ -84,12 +86,14 @@ export function useAcousticEngine({
 
   // Recorder refs
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const mirroredCaptureRef = useRef<MirroredVideoStreamHandle | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
   const activeTakeMetaRef = useRef<{
     startSec: number;
     pdfPage: number;
     scrollRatio: number;
     startedAtMs: number;
+    needsMirrorDisplay: boolean;
   } | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
   const preRollTargetSecRef = useRef<number | null>(null);
@@ -622,7 +626,15 @@ export function useAcousticEngine({
     }
   }, [ensureAudioGraph, applyAudioConfigToNodes]);
 
+  const teardownMirroredCapture = useCallback(() => {
+    if (mirroredCaptureRef.current) {
+      mirroredCaptureRef.current.stop();
+      mirroredCaptureRef.current = null;
+    }
+  }, []);
+
   const stopDevices = useCallback(() => {
+    teardownMirroredCapture();
     if (cameraStreamRef.current) {
       cameraStreamRef.current.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current = null;
@@ -639,7 +651,7 @@ export function useAcousticEngine({
       micActive: false,
       cameraActive: false,
     }));
-  }, []);
+  }, [teardownMirroredCapture]);
 
   // Stop accompaniment audio source cleanly
   const stopAccompanimentNode = useCallback(() => {
@@ -813,16 +825,33 @@ export function useAcousticEngine({
         return;
       }
 
-      const videoTracks = camStream
+      const rawVideoTracks = camStream
         .getVideoTracks()
         .filter((t) => t.readyState === 'live' && t.enabled);
-      if (videoTracks.length === 0) {
+      if (rawVideoTracks.length === 0) {
+        teardownMirroredCapture();
         const msg = '摄像头画面通道已中断，请点击录制重新唤起镜头。';
         setDiagnostics((prev) => ({ ...prev, cameraActive: false, errorMessage: msg }));
         onRecordingError?.(msg);
         pauseAccompaniment();
         setPhase('idle');
         return;
+      }
+
+      // If mirror flip is enabled, prefer the pre-warmed mirrored canvas stream so the recorded
+      // video file itself is horizontally flipped across review, preview, and export.
+      const wantMirror = configRef.current.mirrorPreview;
+      const mirroredTracks =
+        wantMirror && mirroredCaptureRef.current
+          ? mirroredCaptureRef.current.stream
+              .getVideoTracks()
+              .filter((t) => t.readyState === 'live' && t.enabled)
+          : [];
+      const usingMirroredCanvas = mirroredTracks.length > 0;
+      const videoTracks = usingMirroredCanvas ? mirroredTracks : rawVideoTracks;
+      const needsMirrorDisplay = wantMirror && !usingMirroredCanvas;
+      if (!usingMirroredCanvas) {
+        teardownMirroredCapture();
       }
 
       const audioTracks =
@@ -837,6 +866,7 @@ export function useAcousticEngine({
       try {
         recorder = createResilientMediaRecorder(combinedStream, mimeType, 2_800_000, 128_000);
       } catch (err) {
+        teardownMirroredCapture();
         const msg =
           err instanceof Error ? `录像启动失败：${err.message}` : '当前设备不支持视频录制编码。';
         setDiagnostics((prev) => ({
@@ -861,6 +891,7 @@ export function useAcousticEngine({
         const msg = '录制编码遇到系统中断，已安全停止，请重新开始录制。';
         recorderRef.current = null;
         activeTakeMetaRef.current = null;
+        teardownMirroredCapture();
         pauseAccompaniment();
         setPhase('idle');
         setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
@@ -872,6 +903,7 @@ export function useAcousticEngine({
         pdfPage,
         scrollRatio,
         startedAtMs: performance.now(),
+        needsMirrorDisplay,
       };
 
       recorderRef.current = recorder;
@@ -882,6 +914,7 @@ export function useAcousticEngine({
           err instanceof Error ? `录像未能启动：${err.message}` : '录像启动异常，请重试。';
         recorderRef.current = null;
         activeTakeMetaRef.current = null;
+        teardownMirroredCapture();
         setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
         onRecordingError?.(msg);
         pauseAccompaniment();
@@ -892,7 +925,7 @@ export function useAcousticEngine({
       setActiveTakeElapsed(0);
       setPhase('recording');
     },
-    [onRecordingError, pauseAccompaniment]
+    [onRecordingError, pauseAccompaniment, teardownMirroredCapture]
   );
 
   // Internal stop & commit segment for instant review
@@ -915,6 +948,7 @@ export function useAcousticEngine({
 
       recorderRef.current = null;
       activeTakeMetaRef.current = null;
+      teardownMirroredCapture();
 
       // Reject empty / corrupt 0-frame captures instead of entering a black review screen
       if (blob.size < 1024) {
@@ -944,6 +978,7 @@ export function useAcousticEngine({
         pdfPage: meta.pdfPage,
         scrollRatio: meta.scrollRatio,
         createdAt: Date.now(),
+        needsMirrorDisplay: meta.needsMirrorDisplay || undefined,
       };
 
       // Switch to loud speaker playback mode while reviewing recorded video on iOS
@@ -953,7 +988,7 @@ export function useAcousticEngine({
     };
 
     stopMediaRecorderCompat(recorder);
-  }, [onRecordingError, onRestoreScorePosition, pauseAccompaniment]);
+  }, [onRecordingError, onRestoreScorePosition, pauseAccompaniment, teardownMirroredCapture]);
 
   // Cancel countdown / preroll if user aborts before recording starts
   const cancelLeadIn = useCallback(() => {
@@ -963,11 +998,12 @@ export function useAcousticEngine({
     }
     preRollTargetSecRef.current = null;
     preRollScoreMetaRef.current = null;
+    teardownMirroredCapture();
     pauseAccompaniment();
     setCountdownValue(0);
     setPreRollRemainingSec(0);
     setPhase('idle');
-  }, [pauseAccompaniment]);
+  }, [pauseAccompaniment, teardownMirroredCapture]);
 
   // Start a new take OR continue seamlessly from last approved segment
   const startOrContinueRecording = useCallback(
@@ -975,6 +1011,12 @@ export function useAcousticEngine({
       setMetronomeSolo(false);
       const ready = await initDevices();
       if (!ready) return;
+
+      // Pre-warm mirrored canvas stream before countdown/preroll so punch-in starts with zero delay
+      teardownMirroredCapture();
+      if (configRef.current.mirrorPreview && cameraStreamRef.current) {
+        mirroredCaptureRef.current = await createMirroredVideoStream(cameraStreamRef.current, 30);
+      }
 
       const hasApproved = segmentsRef.current.length > 0;
       const defaultStart =
@@ -1028,7 +1070,7 @@ export function useAcousticEngine({
       }
       beginMediaRecorderCapture(defaultStart, pdfPage, scrollRatio);
     },
-    [initDevices, playAccompanimentFrom, beginMediaRecorderCapture]
+    [initDevices, playAccompanimentFrom, beginMediaRecorderCapture, teardownMirroredCapture]
   );
 
   // User approves the reviewed take -> lock into timeline & set playhead to endSec

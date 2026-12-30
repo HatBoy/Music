@@ -734,7 +734,7 @@ export function SettingsModal({
                   />
                 </label>
                 <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
-                  <span>前置悬浮画面镜像预览（导出保持正向）</span>
+                  <span>前置摄像头镜像反转（预览、回看与导出同步镜像）</span>
                   <input
                     type="checkbox"
                     checked={config.mirrorPreview}

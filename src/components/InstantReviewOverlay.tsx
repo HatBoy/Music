@@ -50,7 +50,9 @@ export function InstantReviewOverlay({
           controls
           autoPlay
           playsInline
-          className="h-full w-full max-w-5xl object-contain bg-black rounded-lg"
+          className={`h-full w-full max-w-5xl object-contain bg-black rounded-lg ${
+            segment.needsMirrorDisplay ? '-scale-x-100' : ''
+          }`}
         />
       </div>
 

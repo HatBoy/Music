@@ -312,6 +312,172 @@ export function waitForLiveVideoFrame(
   });
 }
 
+export interface MirroredVideoStreamHandle {
+  stream: MediaStream;
+  stop: () => void;
+}
+
+/**
+ * Create a real-time horizontally mirrored MediaStream from a live camera MediaStream using an
+ * off-screen 2D Canvas. Bakes the mirror flip directly into recorded video pixels so Instant Review,
+ * Segment Playback, and Gallery/Photos Exports match the mirrored camera preview identically.
+ */
+export async function createMirroredVideoStream(
+  sourceStream: MediaStream,
+  targetFps = 30
+): Promise<MirroredVideoStreamHandle | null> {
+  if (typeof document === 'undefined') return null;
+  const videoTrack = sourceStream
+    .getVideoTracks()
+    .find((t) => t.readyState === 'live' && t.enabled);
+  if (!videoTrack) return null;
+
+  const canvas = document.createElement('canvas');
+  if (typeof canvas.captureStream !== 'function') {
+    return null;
+  }
+
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('webkit-playsinline', 'true');
+  video.setAttribute('playsinline', 'true');
+  video.style.position = 'fixed';
+  video.style.width = '1px';
+  video.style.height = '1px';
+  video.style.opacity = '0';
+  video.style.pointerEvents = 'none';
+  video.style.left = '-9999px';
+  video.style.top = '0';
+
+  let stopped = false;
+  let rafId = 0;
+  let vfcId: number | null = null;
+  let capturedStream: MediaStream | null = null;
+
+  const videoWithVfc = video as HTMLVideoElement & {
+    requestVideoFrameCallback?: (cb: () => void) => number;
+    cancelVideoFrameCallback?: (handle: number) => void;
+  };
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (vfcId !== null && typeof videoWithVfc.cancelVideoFrameCallback === 'function') {
+      try {
+        videoWithVfc.cancelVideoFrameCallback(vfcId);
+      } catch {
+        // ignore
+      }
+      vfcId = null;
+    }
+    if (capturedStream) {
+      capturedStream.getTracks().forEach((t) => t.stop());
+      capturedStream = null;
+    }
+    try {
+      video.pause();
+      video.srcObject = null;
+    } catch {
+      // ignore
+    }
+    if (video.parentNode) {
+      video.parentNode.removeChild(video);
+    }
+  };
+
+  try {
+    document.body.appendChild(video);
+    video.srcObject = new MediaStream([videoTrack]);
+
+    // Wait for valid video dimensions & first decoded frame
+    const ready = await new Promise<boolean>((resolve) => {
+      let resolved = false;
+      const done = (ok: boolean) => {
+        if (resolved) return;
+        resolved = true;
+        window.clearTimeout(timer);
+        video.onloadeddata = null;
+        video.onplaying = null;
+        resolve(ok);
+      };
+      const check = () => {
+        if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+          done(true);
+        }
+      };
+      const timer = window.setTimeout(() => done(video.videoWidth > 0 && video.videoHeight > 0), 1400);
+      video.onloadeddata = check;
+      video.onplaying = check;
+      const p = video.play();
+      if (p && typeof p.then === 'function') {
+        p.then(check).catch(check);
+      } else {
+        check();
+      }
+    });
+
+    if (!ready || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      cleanup();
+      return null;
+    }
+
+    // Preserve exact native orientation (portrait on phones, landscape on tablets), capped at 1280px
+    const rawW = video.videoWidth;
+    const rawH = video.videoHeight;
+    const scale = Math.min(1, 1280 / Math.max(rawW, rawH));
+    // Round to even pixel dimensions for H.264 / VP8 hardware encoder compatibility
+    canvas.width = Math.max(2, Math.floor((rawW * scale) / 2) * 2);
+    canvas.height = Math.max(2, Math.floor((rawH * scale) / 2) * 2);
+
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) {
+      cleanup();
+      return null;
+    }
+
+    const drawMirroredFrame = () => {
+      if (stopped) return;
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        ctx.setTransform(-1, 0, 0, 1, canvas.width, 0);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
+    };
+
+    // Draw frame #0 synchronously BEFORE captureStream so recorder never receives an initial black frame
+    drawMirroredFrame();
+
+    capturedStream = canvas.captureStream(targetFps);
+    const scheduleNext = () => {
+      if (stopped) return;
+      if (typeof videoWithVfc.requestVideoFrameCallback === 'function') {
+        vfcId = videoWithVfc.requestVideoFrameCallback(() => {
+          drawMirroredFrame();
+          scheduleNext();
+        });
+      } else {
+        rafId = requestAnimationFrame(() => {
+          drawMirroredFrame();
+          scheduleNext();
+        });
+      }
+    };
+    scheduleNext();
+
+    return {
+      stream: capturedStream,
+      stop: cleanup,
+    };
+  } catch {
+    cleanup();
+    return null;
+  }
+}
+
 /**
  * On iOS Safari recording MP4, passing a small timeslice (e.g. 250ms) can produce fragmented
  * headers that iOS Photos refuses to import. Starting without timeslice generates clean single-moov
