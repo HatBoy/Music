@@ -30,22 +30,40 @@ export function getBestRecorderMimeType(): { mimeType: string; extension: string
     return { mimeType: 'video/webm', extension: 'webm' };
   }
 
-  const candidates = [
-    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
-    { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', extension: 'mp4' },
-    { mimeType: 'video/mp4;codecs=h264,aac', extension: 'mp4' },
-    { mimeType: 'video/mp4', extension: 'mp4' },
-    { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm' },
-    { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
-    { mimeType: 'video/webm', extension: 'webm' },
-  ];
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isAppleMobile =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (typeof navigator !== 'undefined' &&
+      navigator.platform === 'MacIntel' &&
+      typeof navigator.maxTouchPoints === 'number' &&
+      navigator.maxTouchPoints > 1);
+
+  // iOS/iPadOS natively hardware-encodes MP4 (H.264 + AAC).
+  // Android WebView's experimental MP4 muxer & VP9 encoder frequently drop keyframes or output black frames;
+  // WebM VP8/H264 + Opus is vastly more reliable on real Android hardware.
+  const candidates = isAppleMobile
+    ? [
+        { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', extension: 'mp4' },
+        { mimeType: 'video/mp4;codecs=h264,aac', extension: 'mp4' },
+        { mimeType: 'video/mp4', extension: 'mp4' },
+        { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
+        { mimeType: 'video/webm', extension: 'webm' },
+      ]
+    : [
+        { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
+        { mimeType: 'video/webm;codecs=h264,opus', extension: 'webm' },
+        { mimeType: 'video/webm', extension: 'webm' },
+        { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
+        { mimeType: 'video/mp4', extension: 'mp4' },
+      ];
 
   for (const candidate of candidates) {
     if (MediaRecorder.isTypeSupported(candidate.mimeType)) {
       return candidate;
     }
   }
-  return { mimeType: '', extension: 'webm' };
+  return { mimeType: '', extension: isAppleMobile ? 'mp4' : 'webm' };
 }
 
 export function uid(prefix = 'id'): string {

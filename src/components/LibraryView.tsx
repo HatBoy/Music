@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, FileMusic, Pencil, Play, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Pencil, Play, Trash2, Upload, X } from 'lucide-react';
 import type { RehearsalPiece } from '../types/studio';
 import { formatDateShort, formatFileSize } from '../utils/format';
 
@@ -53,44 +53,46 @@ export function LibraryView({
 
   return (
     <main className="flex-1 overflow-y-auto bg-[#F5F2EB] dark:bg-[#0E1116]">
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-7 sm:py-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-900/[0.08] dark:border-white/[0.08] pb-5">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-white">
+      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5">
+        <div className="border-b border-stone-900/[0.08] dark:border-white/[0.08] pb-4 space-y-1">
+          <div className="flex items-center justify-between gap-3 flex-nowrap">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-white truncate">
               本地排练曲目库
             </h1>
-            <p className="mt-1 text-xs sm:text-sm text-stone-500 dark:text-slate-400">
-              共 {pieces.length} 首曲目 · PDF 乐谱、伴奏与谱面标注保存在本机，可随时编辑替换或删除。
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenImport}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#3B5BDB] dark:bg-[#4F6DF5] px-4 py-2 text-xs sm:text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#324EC2] dark:hover:bg-[#3F5DE5] active:scale-[0.98] whitespace-nowrap shrink-0 min-h-[44px]"
-          >
-            <Upload className="h-4 w-4 shrink-0" />
-            <span>导入曲目</span>
-          </button>
-        </div>
-
-        {pieces.length === 0 ? (
-          <div className="rounded-xl border border-stone-900/[0.08] dark:border-white/[0.08] bg-[#FDFBF7] dark:bg-[#161B22] py-16 px-6 text-center space-y-4">
-            <FileMusic className="h-10 w-10 text-stone-400 dark:text-slate-500 mx-auto" />
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold text-stone-800 dark:text-slate-200">
-                曲目库暂无文件
-              </h2>
-              <p className="text-xs text-stone-500 dark:text-slate-400">
-                导入您自己的 PDF 乐谱与伴奏音频保存至本地曲目库，随后点击列表即可进入排练录制。
-              </p>
-            </div>
             <button
               type="button"
               onClick={onOpenImport}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[#3B5BDB] dark:bg-[#4F6DF5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#324EC2] dark:hover:bg-[#3F5DE5] transition-colors"
+              aria-label="导入曲目"
+              title="导入曲目"
+              className="min-h-[44px] min-w-[44px] -mr-1.5 inline-flex items-center justify-center rounded-xl text-stone-700 hover:bg-stone-900/[0.06] hover:text-stone-950 dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white active:scale-95 transition-colors shrink-0"
             >
-              <Upload className="h-4 w-4" />
-              <span>导入曲目</span>
+              <Upload className="h-5 w-5 stroke-[1.75] shrink-0" />
+            </button>
+          </div>
+          <p className="text-xs sm:text-sm text-stone-500 dark:text-slate-400">
+            共 {pieces.length} 首曲目 · 乐谱、伴奏与标注保存在本机，可随时编辑替换或删除。
+          </p>
+        </div>
+
+        {pieces.length === 0 ? (
+          <div className="rounded-xl border border-stone-900/[0.07] dark:border-white/[0.07] bg-[#FDFBF7] dark:bg-[#161B22] py-14 px-6 flex flex-col items-center justify-center text-center">
+            <button
+              type="button"
+              onClick={onOpenImport}
+              aria-label="导入曲目"
+              className="group flex flex-col items-center gap-3.5 focus-visible:outline-none"
+            >
+              <span className="h-14 w-14 rounded-2xl border border-dashed border-stone-900/[0.2] dark:border-white/[0.22] bg-[#F5F2EB] dark:bg-[#1C222D] text-stone-700 dark:text-slate-200 inline-flex items-center justify-center transition-all duration-150 group-hover:border-stone-900/40 dark:group-hover:border-white/40 group-hover:bg-[#EAE4D7] dark:group-hover:bg-[#232B3A] group-active:scale-95">
+                <Upload className="h-6 w-6 stroke-[1.65]" />
+              </span>
+              <span className="space-y-1">
+                <span className="block text-sm font-semibold text-stone-800 dark:text-slate-100">
+                  点击导入曲目
+                </span>
+                <span className="block text-xs text-stone-500 dark:text-slate-400 max-w-xs leading-relaxed">
+                  导入 PDF 乐谱与伴奏音频保存至本机，随时进入排练录制
+                </span>
+              </span>
             </button>
           </div>
         ) : (
@@ -148,7 +150,7 @@ export function LibraryView({
                       className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                         isCurrent
                           ? 'bg-[#E4DDD0] text-stone-900 hover:bg-[#DBD3C3] dark:bg-[#232B38] dark:text-slate-100 dark:hover:bg-[#2E3849]'
-                          : 'bg-[#3B5BDB] text-white hover:bg-[#324EC2] dark:bg-[#4F6DF5] dark:hover:bg-[#3F5DE5]'
+                          : 'bg-stone-900 text-stone-50 hover:bg-stone-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white'
                       }`}
                     >
                       <Play className="h-3.5 w-3.5 shrink-0" />

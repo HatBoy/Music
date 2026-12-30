@@ -11,7 +11,6 @@ import {
   ChevronRight,
   Columns2,
   Eraser,
-  FileMusic,
   Highlighter,
   Maximize2,
   Minimize2,
@@ -22,6 +21,7 @@ import {
   RotateCcw,
   ScrollText,
   Trash2,
+  Upload,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -35,24 +35,30 @@ import type { DeviceLayoutMode } from '../hooks/useDeviceLayout';
 import { uid } from '../utils/format';
 import { isIOSDevice } from '../utils/mobilePlatform';
 
-// Initialize polyfilled legacy PDF.js Worker so older Android WebView & iOS WKWebView never hit `a.toHex is not a function`
-let workerInitialized = false;
-function ensurePdfWorker(): void {
-  if (workerInitialized) return;
-  workerInitialized = true;
-  pdfjsLib.GlobalWorkerOptions.workerSrc = legacyPdfWorkerUrl;
+// Set legacy workerSrc fallback; never assign a shared GlobalWorkerOptions.workerPort singleton
+// because PDFDocumentLoadingTask.destroy() tears down the port asynchronously and crashes the next load.
+pdfjsLib.GlobalWorkerOptions.workerSrc = legacyPdfWorkerUrl;
+
+// Serialized teardown queue ensures every previous PDFDocumentLoadingTask & PDFWorker finishes
+// destroying completely before a new document spins up.
+let pdfDestroyChain: Promise<void> = Promise.resolve();
+
+function createDedicatedPdfWorker():
+  | { worker: pdfjsLib.PDFWorker; port: Worker }
+  | undefined {
   try {
     if (typeof Worker !== 'undefined') {
-      pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(
-        new URL('../workers/pdfWorker.ts', import.meta.url),
-        { type: 'module' }
-      );
+      const port = new Worker(new URL('../workers/pdfWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      const worker = pdfjsLib.PDFWorker.create({ port });
+      return { worker, port };
     }
   } catch {
-    // Fallback to legacyPdfWorkerUrl already set in workerSrc
+    // Fall back gracefully to legacyPdfWorkerUrl in GlobalWorkerOptions.workerSrc
   }
+  return undefined;
 }
-ensurePdfWorker();
 
 export interface PdfScoreStageHandle {
   getPosition: () => { pdfPage: number; scrollRatio: number };
@@ -410,33 +416,81 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
       setZoom(computeFitZoom(container.clientWidth, layoutMode, pageBaseWidth));
     }, [computeFitZoom, layoutMode, pageBaseWidth]);
 
-    // Load PDF Document whenever pdfData changes
+    // Keep latest callback in a ref so annotations / scroll speed updates NEVER reload the PDF
+    const onPageCountLoadedRef = useRef(onPageCountLoaded);
+    useEffect(() => {
+      onPageCountLoadedRef.current = onPageCountLoaded;
+    }, [onPageCountLoaded]);
+
+    // Load PDF Document ONLY when pdfData changes, with serialized worker teardown
     useEffect(() => {
       let cancelled = false;
       let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+      let dedicated: { worker: pdfjsLib.PDFWorker; port: Worker } | undefined;
+
+      const teardownTask = async (
+        task: pdfjsLib.PDFDocumentLoadingTask | null,
+        handle: { worker: pdfjsLib.PDFWorker; port: Worker } | undefined
+      ) => {
+        if (task) {
+          try {
+            await task.destroy();
+          } catch {
+            // Ignore already-destroyed task
+          }
+        }
+        if (handle) {
+          try {
+            if (!handle.worker.destroyed) {
+              handle.worker.destroy();
+            }
+          } catch {
+            // Ignore already-destroyed worker
+          }
+          try {
+            handle.port.terminate();
+          } catch {
+            // Ignore already-terminated port
+          }
+        }
+      };
 
       const loadPdf = async () => {
         if (!pdfData) {
           setPdfDoc(null);
           setNumPages(0);
+          setPdfError(null);
+          setIsLoadingPdf(false);
           return;
         }
 
         setIsLoadingPdf(true);
         setPdfError(null);
+
+        // Wait for any in-flight destruction of a previous PDF worker before creating a new one
+        await pdfDestroyChain;
+        if (cancelled) return;
+
         try {
           // Copy ArrayBuffer so PDF.js worker transfer doesn't detach the piece's stored buffer
           const dataCopy = new Uint8Array(pdfData.slice(0));
-          loadingTask = pdfjsLib.getDocument({ data: dataCopy });
+          dedicated = createDedicatedPdfWorker();
+          loadingTask = pdfjsLib.getDocument(
+            dedicated ? { data: dataCopy, worker: dedicated.worker } : { data: dataCopy }
+          );
           const loadedDoc = await loadingTask.promise;
           if (cancelled) {
-            await loadingTask.destroy();
+            const taskToDrop = loadingTask;
+            const handleToDrop = dedicated;
+            loadingTask = null;
+            dedicated = undefined;
+            pdfDestroyChain = pdfDestroyChain.then(() => teardownTask(taskToDrop, handleToDrop));
             return;
           }
           setPdfDoc(loadedDoc);
           setNumPages(loadedDoc.numPages);
           setCurrentPage(1);
-          onPageCountLoaded?.(loadedDoc.numPages);
+          onPageCountLoadedRef.current?.(loadedDoc.numPages);
 
           // Probe first page natural width for crisp device-adaptive fit-to-width
           try {
@@ -457,12 +511,18 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
         }
       };
 
-      loadPdf();
+      void loadPdf();
       return () => {
         cancelled = true;
-        loadingTask?.destroy().catch(() => {});
+        const taskToDrop = loadingTask;
+        const handleToDrop = dedicated;
+        loadingTask = null;
+        dedicated = undefined;
+        if (taskToDrop || handleToDrop) {
+          pdfDestroyChain = pdfDestroyChain.then(() => teardownTask(taskToDrop, handleToDrop));
+        }
       };
-    }, [pdfData, onPageCountLoaded]);
+    }, [pdfData]);
 
     // Automatically re-fit PDF page width whenever screen size, orientation, or layout changes
     useEffect(() => {
@@ -1215,35 +1275,40 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
           )}
 
           {!isLoadingPdf && pdfError && (
-            <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 text-center">
-              <p className="text-sm text-red-600 dark:text-red-400">{pdfError}</p>
+            <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-4 text-center px-6">
+              <p className="text-sm text-red-600 dark:text-red-400 max-w-sm leading-relaxed">
+                {pdfError}
+              </p>
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="rounded-lg bg-[#3B5BDB] dark:bg-[#4F6DF5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#324EC2] dark:hover:bg-[#3F5DE5]"
+                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-stone-900/[0.14] dark:border-white/[0.16] bg-[#FDFBF7] dark:bg-[#161B22] px-4 py-2 text-xs font-medium text-stone-800 dark:text-slate-100 hover:bg-[#F5F2EB] dark:hover:bg-[#1E2532] transition-colors"
               >
-                重新选择 PDF 乐谱
+                <Upload className="h-4 w-4 stroke-[1.75]" />
+                <span>重新选择 PDF 乐谱</span>
               </button>
             </div>
           )}
 
           {!isLoadingPdf && !pdfError && !pdfDoc && (
-            <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-4 text-center px-6">
-              <FileMusic className="h-11 w-11 text-stone-400 dark:text-slate-500" />
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-stone-800 dark:text-slate-200">
-                  请导入 PDF 乐谱与伴奏
-                </h2>
-                <p className="text-xs text-stone-500 dark:text-slate-400 max-w-sm leading-relaxed">
-                  支持高清晰度缩放、自动匀速滚谱与谱面标注，所有文件仅保存在当前设备本地。
-                </p>
-              </div>
+            <div className="flex h-full min-h-[340px] flex-col items-center justify-center text-center px-6">
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="rounded-lg bg-[#3B5BDB] dark:bg-[#4F6DF5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#324EC2] dark:hover:bg-[#3F5DE5] transition-colors"
+                aria-label="导入 PDF 乐谱与伴奏音频"
+                className="group flex flex-col items-center gap-4 focus-visible:outline-none"
               >
-                导入 PDF 乐谱与伴奏音频
+                <span className="h-16 w-16 rounded-2xl border border-dashed border-stone-900/[0.22] dark:border-white/[0.22] bg-[#FDFBF7]/90 dark:bg-[#161B22] text-stone-700 dark:text-slate-200 inline-flex items-center justify-center transition-all duration-150 group-hover:border-stone-900/45 dark:group-hover:border-white/45 group-hover:bg-[#FDFBF7] dark:group-hover:bg-[#1D2430] group-active:scale-95">
+                  <Upload className="h-7 w-7 stroke-[1.6]" />
+                </span>
+                <span className="space-y-1.5">
+                  <span className="block text-sm font-semibold text-stone-800 dark:text-slate-100">
+                    导入 PDF 乐谱与伴奏
+                  </span>
+                  <span className="block text-xs text-stone-500 dark:text-slate-400 max-w-xs leading-relaxed">
+                    轻触上方图标即可导入，支持高清滚谱与标注，文件仅保存在本机
+                  </span>
+                </span>
               </button>
             </div>
           )}

@@ -2,14 +2,12 @@ import React from 'react';
 import {
   Camera,
   CameraOff,
-  Check,
   Circle,
   Download,
   Film,
   Pause,
   Piano,
   Play,
-  RotateCcw,
   Square,
   Timer,
   Trash2,
@@ -60,13 +58,9 @@ export interface CameraMonitorPanelProps {
   preRollRemainingSec: number;
   activeTakeElapsed: number;
   segments: TakeSegment[];
-  pendingReviewSegment: TakeSegment | null;
   onStartOrContinue: () => void;
   onPauseAndReview: () => void;
   onCancelLeadIn: () => void;
-  onKeepPending: () => void;
-  onKeepAndContinue: () => void;
-  onDiscardPending: () => void;
   onDeleteSegmentsFrom: (index: number) => void;
   onClearAllSegments: () => void;
   onOpenExportModal: (initialMode: 'preview' | 'export', previewSegmentId?: string) => void;
@@ -104,13 +98,9 @@ export function CameraMonitorPanel({
   preRollRemainingSec,
   activeTakeElapsed,
   segments,
-  pendingReviewSegment,
   onStartOrContinue,
   onPauseAndReview,
   onCancelLeadIn,
-  onKeepPending,
-  onKeepAndContinue,
-  onDiscardPending,
   onDeleteSegmentsFrom,
   onClearAllSegments,
   onOpenExportModal,
@@ -251,69 +241,8 @@ export function CameraMonitorPanel({
         </div>
       </div>
 
-      {/* 2. Instant Pause & Review Panel OR Primary Record Controls + Quick Utilities */}
-      {phase === 'reviewing' && pendingReviewSegment ? (
-        <div className="p-4 border-b border-stone-900/[0.08] dark:border-white/[0.08] bg-[#F5F2EB] dark:bg-[#1A202B] space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-stone-900 dark:text-white">
-              即时回看 · 分段 {pendingReviewSegment.index}
-            </h3>
-            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400">
-              {formatTime(pendingReviewSegment.startSec)} – {formatTime(pendingReviewSegment.endSec)} · 第 {pendingReviewSegment.pdfPage} 页
-            </span>
-          </div>
-
-          <div className="overflow-hidden rounded-lg bg-black border border-stone-900/[0.14] dark:border-white/[0.1]">
-            <video
-              key={pendingReviewSegment.id}
-              ref={(el) => {
-                if (el) el.setAttribute('webkit-playsinline', 'true');
-              }}
-              src={pendingReviewSegment.url}
-              controls
-              autoPlay
-              playsInline
-              className="aspect-video w-full object-contain bg-black"
-            />
-          </div>
-
-          <p className="text-xs text-stone-600 dark:text-slate-400 leading-relaxed">
-            试听音准与伴奏比例：满意即可保留并从断点续录，不满意将自动把伴奏和乐谱退回本段起点重录。
-          </p>
-
-          <div className="grid grid-cols-1 gap-2">
-            <button
-              type="button"
-              onClick={onKeepAndContinue}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 active:scale-[0.99] transition-all whitespace-nowrap"
-            >
-              <Check className="h-4 w-4 shrink-0" />
-              <span>满意，保留并继续录下一段</span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={onKeepPending}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E4DDD0] hover:bg-[#DBD3C3] text-stone-900 dark:bg-[#252D3B] dark:text-slate-100 dark:hover:bg-[#2F394B] px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap"
-              >
-                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>仅保留（结束本轮）</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onDiscardPending}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-600/35 bg-red-500/10 text-red-700 hover:bg-red-500/18 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20 px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>不满意，删重录</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="p-4 border-b border-stone-900/[0.08] dark:border-white/[0.08] space-y-2.5">
+      {/* 2. Primary Record Controls + Quick Utilities (Instant Review now renders in full-viewport InstantReviewOverlay) */}
+      <div className="p-4 border-b border-stone-900/[0.08] dark:border-white/[0.08] space-y-2.5">
           {phase === 'idle' && (
             <button
               type="button"
@@ -395,7 +324,6 @@ export function CameraMonitorPanel({
             </button>
           </div>
         </div>
-      )}
 
       {/* 3. Accompaniment Waveform & Practice Transport */}
       <div className="p-4 border-b border-stone-900/[0.08] dark:border-white/[0.08] space-y-3">

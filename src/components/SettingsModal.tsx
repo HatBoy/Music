@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronLeft,
   Headphones,
   Minus,
   Moon,
@@ -13,7 +14,6 @@ import {
   Sun,
   Timer,
   Volume2,
-  X,
 } from 'lucide-react';
 import type { ResolvedTheme, ThemeMode } from '../hooks/useTheme';
 import type {
@@ -192,37 +192,34 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 dark:bg-black/70 backdrop-blur-sm p-0 sm:p-4"
-      onClick={handleClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="应用与参数设置"
+      className="fixed inset-0 z-50 flex h-dvh w-screen flex-col bg-[#F5F2EB] dark:bg-[#0E1116] text-stone-900 dark:text-slate-100 pt-safe pb-safe pl-safe pr-safe no-touch-callout"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="应用与参数设置"
-        className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border-t sm:border border-stone-900/[0.1] dark:border-white/[0.12] shadow-2xl overflow-hidden flex flex-col max-h-[86dvh] pb-safe no-touch-callout"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Mobile grab handle */}
-        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5">
-          <div className="w-10 h-1 rounded-full bg-stone-300 dark:bg-slate-600" />
-        </div>
-
-        {/* Header */}
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-stone-900/[0.08] dark:border-white/[0.08]">
-          <h2 className="text-base font-semibold text-stone-900 dark:text-white">设置</h2>
+      {/* Unified Seamless Top Header & Underline Tabs (same canvas surface as body below) */}
+      <header className="shrink-0 bg-[#F5F2EB] dark:bg-[#0E1116]">
+        <div className="mx-auto flex h-13 max-w-2xl items-center justify-between px-3 sm:px-6">
           <button
             type="button"
             onClick={handleClose}
-            aria-label="关闭设置"
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-stone-500 hover:bg-stone-900/[0.06] hover:text-stone-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white transition-colors"
+            aria-label="返回排练工作台"
+            className="min-h-[44px] -ml-1 inline-flex items-center gap-0.5 rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-stone-900/[0.05] hover:text-stone-950 dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white transition-colors whitespace-nowrap"
           >
-            <X className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5 shrink-0" />
+            <span>返回</span>
           </button>
+
+          <h2 className="text-base font-semibold tracking-tight text-stone-900 dark:text-white">
+            设置
+          </h2>
+
+          <div className="w-[64px]" aria-hidden="true" />
         </div>
 
-        {/* 4-Tab Navigation Bar */}
-        <div className="shrink-0 px-4 sm:px-5 pt-3 pb-2 border-b border-stone-900/[0.06] dark:border-white/[0.06]">
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#ECE7DC] dark:bg-[#0E1116] p-1 border border-stone-900/[0.07] dark:border-white/[0.07]">
+        {/* Clean Minimalist Underline Tab Strip directly integrated with page body */}
+        <div className="mx-auto max-w-2xl px-4 sm:px-6">
+          <div className="grid grid-cols-4 border-b border-stone-900/[0.08] dark:border-white/[0.08]">
             {SETTINGS_TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
               return (
@@ -230,27 +227,35 @@ export function SettingsModal({
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`relative min-h-[42px] inline-flex items-center justify-center gap-1.5 px-1 pb-2.5 pt-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-[#FDFBF7] text-stone-950 shadow-xs dark:bg-[#232B38] dark:text-white dark:shadow-none'
-                      : 'text-stone-600 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      ? 'text-stone-950 dark:text-white font-semibold'
+                      : 'text-stone-500 hover:text-stone-800 dark:text-slate-400 dark:hover:text-slate-200'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{label}</span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-stone-900 dark:bg-white"
+                    />
+                  )}
                 </button>
               );
             })}
           </div>
         </div>
+      </header>
 
-        {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+      {/* Independent Scrollable Content Area on the exact same seamless canvas */}
+      <div className="flex-1 overflow-y-auto bg-[#F5F2EB] dark:bg-[#0E1116]">
+        <div className="mx-auto max-w-2xl px-4 sm:px-6 py-4 space-y-4">
           {/* TAB 0: APPEARANCE & THEME */}
           {activeTab === 'appearance' && (
             <div className="space-y-4">
               {/* 3-Way Theme Mode Picker */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-3">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium text-stone-900 dark:text-white">
                     外观主题
@@ -277,8 +282,8 @@ export function SettingsModal({
                         onClick={() => onChangeThemeMode(opt.id)}
                         className={`relative flex flex-col items-start rounded-xl p-3 text-left border transition-all duration-150 ${
                           selected
-                            ? 'bg-[#FDFBF7] dark:bg-[#1A2130] border-[#3B5BDB] dark:border-[#4F6DF5] ring-1 ring-[#3B5BDB]/30 dark:ring-[#4F6DF5]/40'
-                            : 'bg-[#FDFBF7]/75 dark:bg-[#161B22] border-stone-900/[0.09] dark:border-white/[0.08] hover:border-stone-900/[0.2] dark:hover:border-white/[0.18]'
+                            ? 'bg-[#F5F2EB] dark:bg-[#1E2533] border-stone-900/70 dark:border-white/70'
+                            : 'bg-[#F5F2EB]/60 dark:bg-[#0E1116]/70 border-stone-900/[0.08] dark:border-white/[0.08] hover:border-stone-900/[0.2] dark:hover:border-white/[0.18]'
                         }`}
                       >
                         {/* Mini Visual Preview Swatch */}
@@ -338,7 +343,7 @@ export function SettingsModal({
               </div>
 
               {/* Independent Dark Mode Sheet Music Dimmer Switch */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] px-4 py-3.5 space-y-2">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] px-4 py-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-stone-900 dark:text-white">
@@ -379,7 +384,7 @@ export function SettingsModal({
           {activeTab === 'metronome' && (
             <div className="space-y-4">
               {/* Sync with accompaniment toggle */}
-              <div className="flex items-center justify-between gap-3 rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] px-4 py-3">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] px-4 py-3.5">
                 <div>
                   <div className="text-sm font-medium text-stone-900 dark:text-white">
                     随伴奏同步打拍
@@ -408,7 +413,7 @@ export function SettingsModal({
               </div>
 
               {/* BPM Speed & Tap Tempo */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-3">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-xs text-stone-500 dark:text-slate-400">节拍速度</div>
@@ -424,7 +429,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => onUpdateMetronome({ bpm: Math.max(40, metro.bpm - 1) })}
                       aria-label="降低 BPM"
-                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.1] dark:border-white/[0.08] text-stone-700 hover:text-stone-950 dark:text-slate-200 dark:hover:text-white"
+                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.09] dark:border-white/[0.08] text-stone-700 hover:text-stone-950 dark:text-slate-200 dark:hover:text-white"
                     >
                       <Minus className="h-4 w-4" />
                     </button>
@@ -432,7 +437,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => onUpdateMetronome({ bpm: Math.min(208, metro.bpm + 1) })}
                       aria-label="提高 BPM"
-                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.1] dark:border-white/[0.08] text-stone-700 hover:text-stone-950 dark:text-slate-200 dark:hover:text-white"
+                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.09] dark:border-white/[0.08] text-stone-700 hover:text-stone-950 dark:text-slate-200 dark:hover:text-white"
                     >
                       <Plus className="h-4 w-4" />
                     </button>
@@ -463,7 +468,7 @@ export function SettingsModal({
                     <span className="text-xs text-stone-500 dark:text-slate-400">
                       拍号（首拍重音）
                     </span>
-                    <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#FDFBF7] dark:bg-[#161B22] p-1 border border-stone-900/[0.08] dark:border-white/[0.06]">
+                    <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] p-1 border border-stone-900/[0.07] dark:border-white/[0.06]">
                       {([2, 3, 4, 6] as const).map((beats) => (
                         <button
                           key={beats}
@@ -505,7 +510,7 @@ export function SettingsModal({
               </div>
 
               {/* Audition Calibration Row */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-2.5">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <span className="text-xs font-medium text-stone-800 dark:text-slate-200">
@@ -549,7 +554,7 @@ export function SettingsModal({
               </div>
 
               {/* Explicit Recording Behavior Checkbox */}
-              <label className="flex items-center justify-between gap-3 rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] px-4 py-3 cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] px-4 py-3.5 cursor-pointer">
                 <div>
                   <div className="text-xs font-medium text-stone-800 dark:text-slate-200">
                     录制时保留节拍声
@@ -574,11 +579,11 @@ export function SettingsModal({
           {activeTab === 'acoustic' && (
             <div className="space-y-4">
               {/* 3 Acoustic Modes */}
-              <div className="space-y-2">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-2.5">
                 <div className="text-xs font-medium text-stone-700 dark:text-slate-300">
                   声学路由模式
                 </div>
-                <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#ECE7DC] dark:bg-[#0E1116] p-1 border border-stone-900/[0.08] dark:border-white/[0.07]">
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] p-1 border border-stone-900/[0.07] dark:border-white/[0.07]">
                   {ACOUSTIC_MODE_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -601,7 +606,7 @@ export function SettingsModal({
 
               {/* Mode-specific calibration */}
               {config.mode === 'speaker_blend' && (
-                <div className="space-y-3 rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] p-4 border border-stone-900/[0.08] dark:border-white/[0.07]">
+                <div className="space-y-3 rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] p-4 border border-stone-900/[0.07] dark:border-white/[0.07]">
                   <div className="space-y-1.5">
                     <div className="flex justify-between text-xs text-stone-700 dark:text-slate-300">
                       <span>伴奏低频微补比例</span>
@@ -638,7 +643,7 @@ export function SettingsModal({
               )}
 
               {config.mode === 'headphone_mix' && (
-                <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] p-4 border border-stone-900/[0.08] dark:border-white/[0.07] space-y-2">
+                <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] p-4 border border-stone-900/[0.07] dark:border-white/[0.07] space-y-2">
                   <label className="flex items-center justify-between gap-2 text-xs text-stone-800 dark:text-slate-200 cursor-pointer">
                     <span className="inline-flex items-center gap-1.5">
                       <Headphones className="h-3.5 w-3.5 text-stone-500 dark:text-slate-400" />
@@ -660,7 +665,7 @@ export function SettingsModal({
               )}
 
               {/* Mic Gain + Read-only Headroom Preview */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] p-4 border border-stone-900/[0.08] dark:border-white/[0.07] space-y-2.5">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] p-4 border border-stone-900/[0.07] dark:border-white/[0.07] space-y-2.5">
                 <div className="flex justify-between text-xs text-stone-700 dark:text-slate-300">
                   <span>麦克风拾音增益</span>
                   <span className="font-mono-tabular">{Math.round(config.micGain * 100)}%</span>
@@ -691,7 +696,7 @@ export function SettingsModal({
               </div>
 
               {/* Studio Protection & Pre-recording Switches */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] divide-y divide-stone-900/[0.07] dark:divide-white/[0.06] text-xs text-stone-800 dark:text-slate-200">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] divide-y divide-stone-900/[0.06] dark:divide-white/[0.06] text-xs text-stone-800 dark:text-slate-200">
                 <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
                   <span>80Hz 低切滤波（消除谱架/桌面共振）</span>
                   <input
@@ -754,7 +759,7 @@ export function SettingsModal({
           {activeTab === 'accompaniment' && (
             <div className="space-y-4">
               {/* Practice Speed */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-2.5">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-stone-800 dark:text-slate-200">
                     练唱伴奏倍速
@@ -772,7 +777,7 @@ export function SettingsModal({
                       className={`min-h-[38px] rounded-lg font-mono-tabular text-xs font-semibold transition-colors border ${
                         config.playbackRate === rate
                           ? 'bg-[#3B5BDB]/12 border-[#3B5BDB]/45 text-[#2B46B5] dark:bg-[#4F6DF5]/20 dark:border-[#4F6DF5]/50 dark:text-[#9CB0FF]'
-                          : 'bg-[#FDFBF7] border-stone-900/[0.08] text-stone-700 hover:text-stone-950 dark:bg-[#161B22] dark:border-white/[0.07] dark:text-slate-300 dark:hover:text-white'
+                          : 'bg-[#F5F2EB] border-stone-900/[0.08] text-stone-700 hover:text-stone-950 dark:bg-[#0E1116] dark:border-white/[0.07] dark:text-slate-300 dark:hover:text-white'
                       }`}
                     >
                       {rate === 1 ? '1.0x 原速' : `${rate.toFixed(2)}x 慢练`}
@@ -782,7 +787,7 @@ export function SettingsModal({
               </div>
 
               {/* Accompaniment Speaker Volume */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-2.5">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs text-stone-800 dark:text-slate-200">
                   <span className="inline-flex items-center gap-1.5">
                     <Volume2 className="h-3.5 w-3.5 text-stone-500 dark:text-slate-400" />
@@ -808,7 +813,7 @@ export function SettingsModal({
               </div>
 
               {/* A-B Loop Practice Markers */}
-              <div className="rounded-lg bg-[#F5F2EB] dark:bg-[#0E1116] border border-stone-900/[0.08] dark:border-white/[0.07] p-4 space-y-3">
+              <div className="rounded-xl bg-[#FDFBF7] dark:bg-[#161B22] border border-stone-900/[0.07] dark:border-white/[0.07] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-stone-800 dark:text-slate-200">
                     A–B 难点段落循环
@@ -847,7 +852,7 @@ export function SettingsModal({
                     className={`min-h-[38px] rounded-lg border text-xs font-medium transition-colors disabled:opacity-35 ${
                       loopRange.aSec !== null
                         ? 'bg-[#3B5BDB]/12 border-[#3B5BDB]/45 text-[#2B46B5] dark:bg-[#4F6DF5]/20 dark:border-[#4F6DF5]/50 dark:text-[#9CB0FF]'
-                        : 'bg-[#FDFBF7] border-stone-900/[0.1] text-stone-700 hover:text-stone-950 dark:bg-[#161B22] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-white'
+                        : 'bg-[#F5F2EB] border-stone-900/[0.09] text-stone-700 hover:text-stone-950 dark:bg-[#0E1116] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
                     {loopRange.aSec !== null ? `A · ${formatTime(loopRange.aSec)}` : '设 A 起点'}
@@ -868,7 +873,7 @@ export function SettingsModal({
                     className={`min-h-[38px] rounded-lg border text-xs font-medium transition-colors disabled:opacity-35 ${
                       loopRange.bSec !== null
                         ? 'bg-[#3B5BDB]/12 border-[#3B5BDB]/45 text-[#2B46B5] dark:bg-[#4F6DF5]/20 dark:border-[#4F6DF5]/50 dark:text-[#9CB0FF]'
-                        : 'bg-[#FDFBF7] border-stone-900/[0.1] text-stone-700 hover:text-stone-950 dark:bg-[#161B22] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-white'
+                        : 'bg-[#F5F2EB] border-stone-900/[0.09] text-stone-700 hover:text-stone-950 dark:bg-[#0E1116] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
                     {loopRange.bSec !== null ? `B · ${formatTime(loopRange.bSec)}` : '设 B 终点'}
@@ -878,7 +883,7 @@ export function SettingsModal({
                     type="button"
                     disabled={loopRange.aSec === null && loopRange.bSec === null}
                     onClick={() => onChangeLoopRange({ enabled: false, aSec: null, bSec: null })}
-                    className="min-h-[38px] rounded-lg bg-[#FDFBF7] border border-stone-900/[0.1] text-xs font-medium text-stone-700 hover:text-red-600 dark:bg-[#161B22] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-red-400 disabled:opacity-35 transition-colors"
+                    className="min-h-[38px] rounded-lg bg-[#F5F2EB] border border-stone-900/[0.09] text-xs font-medium text-stone-700 hover:text-red-600 dark:bg-[#0E1116] dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-red-400 disabled:opacity-35 transition-colors"
                   >
                     清除循环
                   </button>

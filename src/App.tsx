@@ -6,6 +6,7 @@ import { EditPieceModal, type PieceEditPayload } from './components/EditPieceMod
 import { ExportStitchModal } from './components/ExportStitchModal';
 import { FloatingCameraPiP } from './components/FloatingCameraPiP';
 import { ImportModal } from './components/ImportModal';
+import { InstantReviewOverlay } from './components/InstantReviewOverlay';
 import { LibraryView } from './components/LibraryView';
 import { PdfScoreStage, type PdfScoreStageHandle } from './components/PdfScoreStage';
 import { SegmentsDrawer } from './components/SegmentsDrawer';
@@ -116,6 +117,7 @@ export default function App() {
   const engine = useAcousticEngine({
     audioData: activePiece?.audioData ?? null,
     onRestoreScorePosition: handleRestoreScorePosition,
+    onRecordingError: showToast,
   });
 
   // Automatically keep mobile / iPad screen awake while playing accompaniment, metronome, or recording
@@ -409,13 +411,9 @@ export default function App() {
                       preRollRemainingSec={engine.preRollRemainingSec}
                       activeTakeElapsed={engine.activeTakeElapsed}
                       segments={engine.segments}
-                      pendingReviewSegment={engine.pendingReviewSegment}
                       onStartOrContinue={handleStartOrContinue}
                       onPauseAndReview={engine.pauseAndReview}
                       onCancelLeadIn={engine.cancelLeadIn}
-                      onKeepPending={handleKeepPending}
-                      onKeepAndContinue={handleKeepAndContinue}
-                      onDiscardPending={handleDiscardPending}
                       onDeleteSegmentsFrom={handleDeleteSegmentsFrom}
                       onClearAllSegments={engine.clearAllSegments}
                       onOpenExportModal={handleOpenExportModal}
@@ -481,17 +479,13 @@ export default function App() {
                   countdownValue={engine.countdownValue}
                   preRollRemainingSec={engine.preRollRemainingSec}
                   segments={engine.segments}
-                  pendingReviewSegment={engine.pendingReviewSegment}
                   onStartOrContinue={handleStartOrContinue}
                   onPauseAndReview={engine.pauseAndReview}
                   onCancelLeadIn={engine.cancelLeadIn}
-                  onKeepPending={handleKeepPending}
-                  onKeepAndContinue={handleKeepAndContinue}
-                  onDiscardPending={handleDiscardPending}
                 />
               )}
 
-              {/* Universal WeChat-Style Free-Draggable Floating Camera PiP across ALL devices */}
+              {/* Universal WeChat-Style Edge-Dockable & Closable Floating Camera PiP across ALL devices */}
               <FloatingCameraPiP
                 deviceLayout={deviceLayout}
                 previewStream={engine.previewStream}
@@ -500,6 +494,13 @@ export default function App() {
                 onToggleMirror={() =>
                   engine.updateConfig({ mirrorPreview: !engine.config.mirrorPreview })
                 }
+                onCloseCamera={() => {
+                  engine.stopDevices();
+                  showToast('已关闭前置摄像头');
+                }}
+                onBlockedClose={() =>
+                  showToast('录制进行中无法关闭镜头，可点击折叠图标贴边收起')
+                }
                 phase={engine.phase}
                 countdownValue={engine.countdownValue}
                 preRollRemainingSec={engine.preRollRemainingSec}
@@ -507,6 +508,14 @@ export default function App() {
                 activeSegmentNumber={engine.segments.length + 1}
                 micLevelDb={engine.micLevelDb}
                 isClipping={engine.isClipping}
+              />
+
+              {/* Unified Full-Viewport Pause & Review Overlay (>=65% video stage across phones & tablets) */}
+              <InstantReviewOverlay
+                segment={engine.phase === 'reviewing' ? engine.pendingReviewSegment : null}
+                onKeepPending={handleKeepPending}
+                onKeepAndContinue={handleKeepAndContinue}
+                onDiscardPending={handleDiscardPending}
               />
 
               {/* Slide-up C3-C6 Vocal Pitch Reference Piano Drawer */}

@@ -13,6 +13,8 @@ import {
   createResilientMediaRecorder,
   resumeAudioContextSafely,
   startMediaRecorderCompat,
+  stopMediaRecorderCompat,
+  waitForLiveVideoFrame,
   type MobileAudioSessionMode,
 } from '../utils/mobilePlatform';
 
@@ -41,11 +43,13 @@ export const DEFAULT_AUDIO_CONFIG: AudioRoutingConfig = {
 interface UseAcousticEngineOptions {
   audioData: ArrayBuffer | null;
   onRestoreScorePosition?: (pdfPage: number, scrollRatio: number) => void;
+  onRecordingError?: (message: string) => void;
 }
 
 export function useAcousticEngine({
   audioData,
   onRestoreScorePosition,
+  onRecordingError,
 }: UseAcousticEngineOptions) {
   const [config, setConfig] = useState<AudioRoutingConfig>(DEFAULT_AUDIO_CONFIG);
   const configRef = useRef<AudioRoutingConfig>(DEFAULT_AUDIO_CONFIG);
@@ -420,9 +424,27 @@ export function useAcousticEngine({
 
   // Initialize front camera + unprocessed studio microphone (AEC/NS/AGC OFF with Android/iOS fallback)
   const initDevices = useCallback(async (): Promise<boolean> => {
-    if (cameraStreamRef.current && cameraStreamRef.current.active) {
+    const existingStream = cameraStreamRef.current;
+    const existingVideo = existingStream?.getVideoTracks()[0];
+    const existingAudio = existingStream?.getAudioTracks()[0];
+    const tracksHealthy =
+      Boolean(existingStream?.active) &&
+      existingVideo?.readyState === 'live' &&
+      existingVideo.enabled &&
+      existingAudio?.readyState === 'live';
+
+    if (tracksHealthy && existingStream) {
       await ensureAudioGraph('play-and-record');
+      // Ensure hardware video pipeline is actively delivering frames (e.g. after backgrounding)
+      await waitForLiveVideoFrame(existingStream, 700);
       return true;
+    }
+
+    // Tear down any stale or OS-reclaimed stream before requesting fresh hardware capture
+    if (existingStream) {
+      existingStream.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+      setPreviewStream(null);
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -567,6 +589,17 @@ export function useAcousticEngine({
         recorderMimeType: getBestRecorderMimeType().mimeType || 'video/webm',
         errorMessage: null,
       });
+
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (cameraStreamRef.current === stream) {
+            setDiagnostics((prev) => ({ ...prev, cameraActive: false }));
+          }
+        };
+      }
+
+      // Wait for the camera hardware ISP to emit its first real non-black video frame
+      await waitForLiveVideoFrame(stream, 1200);
 
       applyAudioConfigToNodes(configRef.current);
       return true;
@@ -771,9 +804,27 @@ export function useAcousticEngine({
     (startSec: number, pdfPage: number, scrollRatio: number) => {
       const camStream = cameraStreamRef.current;
       const recAudioDest = recorderAudioDestRef.current;
-      if (!camStream) return;
+      if (!camStream) {
+        const msg = '摄像头未就绪，请重新开启镜头后再录制。';
+        setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
+        onRecordingError?.(msg);
+        pauseAccompaniment();
+        setPhase('idle');
+        return;
+      }
 
-      const videoTracks = camStream.getVideoTracks();
+      const videoTracks = camStream
+        .getVideoTracks()
+        .filter((t) => t.readyState === 'live' && t.enabled);
+      if (videoTracks.length === 0) {
+        const msg = '摄像头画面通道已中断，请点击录制重新唤起镜头。';
+        setDiagnostics((prev) => ({ ...prev, cameraActive: false, errorMessage: msg }));
+        onRecordingError?.(msg);
+        pauseAccompaniment();
+        setPhase('idle');
+        return;
+      }
+
       const audioTracks =
         recAudioDest && recAudioDest.stream.getAudioTracks().length > 0
           ? recAudioDest.stream.getAudioTracks()
@@ -786,11 +837,13 @@ export function useAcousticEngine({
       try {
         recorder = createResilientMediaRecorder(combinedStream, mimeType, 2_800_000, 128_000);
       } catch (err) {
+        const msg =
+          err instanceof Error ? `录像启动失败：${err.message}` : '当前设备不支持视频录制编码。';
         setDiagnostics((prev) => ({
           ...prev,
-          errorMessage:
-            err instanceof Error ? `录像启动失败：${err.message}` : '当前浏览器不支持视频录制。',
+          errorMessage: msg,
         }));
+        onRecordingError?.(msg);
         pauseAccompaniment();
         setPhase('idle');
         return;
@@ -804,6 +857,16 @@ export function useAcousticEngine({
         }
       };
 
+      recorder.onerror = () => {
+        const msg = '录制编码遇到系统中断，已安全停止，请重新开始录制。';
+        recorderRef.current = null;
+        activeTakeMetaRef.current = null;
+        pauseAccompaniment();
+        setPhase('idle');
+        setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
+        onRecordingError?.(msg);
+      };
+
       activeTakeMetaRef.current = {
         startSec,
         pdfPage,
@@ -812,11 +875,24 @@ export function useAcousticEngine({
       };
 
       recorderRef.current = recorder;
-      startMediaRecorderCompat(recorder, recorder.mimeType || mimeType);
+      try {
+        startMediaRecorderCompat(recorder, recorder.mimeType || mimeType);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? `录像未能启动：${err.message}` : '录像启动异常，请重试。';
+        recorderRef.current = null;
+        activeTakeMetaRef.current = null;
+        setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
+        onRecordingError?.(msg);
+        pauseAccompaniment();
+        setPhase('idle');
+        return;
+      }
+
       setActiveTakeElapsed(0);
       setPhase('recording');
     },
-    [pauseAccompaniment]
+    [onRecordingError, pauseAccompaniment]
   );
 
   // Internal stop & commit segment for instant review
@@ -836,6 +912,23 @@ export function useAcousticEngine({
     recorder.onstop = () => {
       const resolvedMime = recorder.mimeType || getBestRecorderMimeType().mimeType || 'video/webm';
       const blob = new Blob(recorderChunksRef.current, { type: resolvedMime });
+
+      recorderRef.current = null;
+      activeTakeMetaRef.current = null;
+
+      // Reject empty / corrupt 0-frame captures instead of entering a black review screen
+      if (blob.size < 1024) {
+        const msg = '本次录制未能采集到有效视频画面，已自动回到起点，请重新录制。';
+        playOffsetSecRef.current = meta.startSec;
+        currentTimeRef.current = meta.startSec;
+        setCurrentTime(meta.startSec);
+        onRestoreScorePosition?.(meta.pdfPage, meta.scrollRatio);
+        setDiagnostics((prev) => ({ ...prev, errorMessage: msg }));
+        onRecordingError?.(msg);
+        setPhase('idle');
+        return;
+      }
+
       const url = URL.createObjectURL(blob);
       const nextIndex = segmentsRef.current.length + 1;
 
@@ -853,25 +946,14 @@ export function useAcousticEngine({
         createdAt: Date.now(),
       };
 
-      recorderRef.current = null;
-      activeTakeMetaRef.current = null;
       // Switch to loud speaker playback mode while reviewing recorded video on iOS
       configureMobileAudioSession('playback');
       setPendingReviewSegment(newSegment);
       setPhase('reviewing');
     };
 
-    if (recorder.state !== 'inactive') {
-      try {
-        if (recorder.state === 'recording') {
-          recorder.requestData();
-        }
-      } catch {
-        // Some Safari builds ignore requestData before stop
-      }
-      recorder.stop();
-    }
-  }, [pauseAccompaniment]);
+    stopMediaRecorderCompat(recorder);
+  }, [onRecordingError, onRestoreScorePosition, pauseAccompaniment]);
 
   // Cancel countdown / preroll if user aborts before recording starts
   const cancelLeadIn = useCallback(() => {

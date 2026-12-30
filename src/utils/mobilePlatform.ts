@@ -234,16 +234,106 @@ export function createResilientMediaRecorder(
 }
 
 /**
+ * Wait until a live camera MediaStream has produced at least one real decoded video frame
+ * (videoWidth > 0 && readyState >= 2) before starting MediaRecorder.
+ * Prevents the classic Android/iOS cold-camera black first keyframe or 0-byte capture bug.
+ */
+export function waitForLiveVideoFrame(
+  stream: MediaStream,
+  timeoutMs = 1400
+): Promise<boolean> {
+  const videoTrack = stream.getVideoTracks()[0];
+  if (!videoTrack || videoTrack.readyState !== 'live' || !videoTrack.enabled) {
+    return Promise.resolve(false);
+  }
+  if (typeof document === 'undefined') {
+    return Promise.resolve(true);
+  }
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const probe = document.createElement('video');
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.setAttribute('webkit-playsinline', 'true');
+    probe.setAttribute('playsinline', 'true');
+    probe.style.position = 'fixed';
+    probe.style.width = '1px';
+    probe.style.height = '1px';
+    probe.style.opacity = '0';
+    probe.style.pointerEvents = 'none';
+    probe.style.left = '-9999px';
+
+    const cleanup = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      probe.onloadeddata = null;
+      probe.onplaying = null;
+      try {
+        probe.pause();
+        probe.srcObject = null;
+      } catch {
+        // ignore cleanup errors
+      }
+      if (probe.parentNode) {
+        probe.parentNode.removeChild(probe);
+      }
+      resolve(ok);
+    };
+
+    const checkReady = () => {
+      if (probe.readyState >= 2 && probe.videoWidth > 0 && probe.videoHeight > 0) {
+        // Wait one extra animation frame so hardware ISP exposure settles past black frame 0
+        requestAnimationFrame(() => cleanup(true));
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      cleanup(videoTrack.readyState === 'live');
+    }, timeoutMs);
+
+    probe.onloadeddata = checkReady;
+    probe.onplaying = checkReady;
+
+    try {
+      document.body.appendChild(probe);
+      probe.srcObject = new MediaStream([videoTrack]);
+      const p = probe.play();
+      if (p && typeof p.then === 'function') {
+        p.then(checkReady).catch(() => {
+          // Even if autoplay promise rejects, check metadata readiness before timeout
+          checkReady();
+        });
+      }
+    } catch {
+      cleanup(videoTrack.readyState === 'live');
+    }
+  });
+}
+
+/**
  * On iOS Safari recording MP4, passing a small timeslice (e.g. 250ms) can produce fragmented
- * headers that iOS Photos refuses to import. Starting without timeslice (or requesting final data
- * on stop) generates clean single-moov MP4 files.
+ * headers that iOS Photos refuses to import. Starting without timeslice generates clean single-moov
+ * MP4 files. On Android WebM, 500ms chunking balances memory pressure and MediaCodec stability.
  */
 export function startMediaRecorderCompat(recorder: MediaRecorder, mimeType: string): void {
   const isIosMp4 = isIOSDevice() || mimeType.includes('mp4');
   if (isIosMp4) {
     recorder.start();
   } else {
-    recorder.start(250);
+    recorder.start(500);
+  }
+}
+
+/**
+ * Stop MediaRecorder cleanly without calling a redundant requestData() right before stop(),
+ * which causes double-finalization corruption on iOS WebKit MP4 and occasional empty/black
+ * trailing chunks on Chromium Android WebView.
+ */
+export function stopMediaRecorderCompat(recorder: MediaRecorder): void {
+  if (recorder.state !== 'inactive') {
+    recorder.stop();
   }
 }
 
