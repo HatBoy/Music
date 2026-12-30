@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Piano } from 'lucide-react';
 import { CameraMonitorPanel } from './components/CameraMonitorPanel';
 import { CompactStudioControls } from './components/CompactStudioControls';
+import { EditPieceModal, type PieceEditPayload } from './components/EditPieceModal';
 import { ExportStitchModal } from './components/ExportStitchModal';
 import { FloatingCameraPiP } from './components/FloatingCameraPiP';
 import { ImportModal } from './components/ImportModal';
@@ -16,12 +17,9 @@ import { useDeviceLayout } from './hooks/useDeviceLayout';
 import { useTheme } from './hooks/useTheme';
 import { useWakeLock } from './hooks/useWakeLock';
 import type { AnnotationStroke, RehearsalPiece, ViewTab } from './types/studio';
-import { createDemoLibraryPieces } from './utils/demoGenerator';
 import { deletePieceById, loadAllPieces, savePiece } from './utils/libraryDb';
 import { formatTime } from './utils/format';
 import { initNativeShellUi } from './utils/nativeBridge';
-
-const DEMO_PACK_VERSION_KEY = 'choraldesk_demo_pack_v2';
 
 export default function App() {
   const { layout: deviceLayout } = useDeviceLayout();
@@ -46,6 +44,7 @@ export default function App() {
   const [segmentsDrawerOpen, setSegmentsDrawerOpen] = useState(false);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [editingPiece, setEditingPiece] = useState<RehearsalPiece | null>(null);
   const [exportModalState, setExportModalState] = useState<{
     open: boolean;
     mode: 'preview' | 'export';
@@ -74,7 +73,7 @@ export default function App() {
     void initNativeShellUi(initialThemeRef.current);
   }, []);
 
-  // Load local IndexedDB / Native Filesystem pieces; seed built-in 5-piece test library once if missing
+  // Load local IndexedDB / Native Filesystem user pieces cleanly; purge legacy demo_* leftovers silently
   useEffect(() => {
     let cancelled = false;
 
@@ -82,35 +81,20 @@ export default function App() {
       try {
         const stored = await loadAllPieces();
         if (cancelled) return;
-        const alreadySeededPack =
-          typeof window !== 'undefined' &&
-          window.localStorage.getItem(DEMO_PACK_VERSION_KEY) === '1';
 
-        if (stored.length > 0 && alreadySeededPack) {
-          setPieces(stored);
-          setActivePieceId(stored[0].id);
-        } else {
-          const demoPack = await createDemoLibraryPieces();
-          if (cancelled) return;
+        const legacyDemos = stored.filter((p) => p.id.startsWith('demo_'));
+        const userPieces = stored.filter((p) => !p.id.startsWith('demo_'));
 
-          const existingIds = new Set(stored.map((p) => p.id));
-          const missingDemos = demoPack.filter((d) => !existingIds.has(d.id));
-          await Promise.all(missingDemos.map((d) => savePiece(d).catch(() => {})));
-          try {
-            window.localStorage.setItem(DEMO_PACK_VERSION_KEY, '1');
-          } catch {
-            // Ignore storage quota / privacy mode errors
-          }
-
-          const merged = [...stored, ...missingDemos].sort((a, b) => b.updatedAt - a.updatedAt);
-          setPieces(merged);
-          setActivePieceId(merged[0]?.id ?? null);
+        if (legacyDemos.length > 0) {
+          void Promise.all(legacyDemos.map((d) => deletePieceById(d.id).catch(() => {})));
         }
+
+        setPieces(userPieces);
+        setActivePieceId(userPieces[0]?.id ?? null);
       } catch {
-        const demoPack = await createDemoLibraryPieces();
         if (!cancelled) {
-          setPieces(demoPack);
-          setActivePieceId(demoPack[0]?.id ?? null);
+          setPieces([]);
+          setActivePieceId(null);
         }
       } finally {
         if (!cancelled) setIsBootstrapping(false);
@@ -161,7 +145,7 @@ export default function App() {
     setSettingsModal((prev) => ({ ...prev, open: false }));
   }, [engine.stopMetronomeSolo]);
 
-  // Persist piece field updates (annotations, scroll speed, page count) into IndexedDB
+  // Persist piece field updates (annotations, scroll speed, page count)
   const updateActivePiece = useCallback(
     (updater: (prev: RehearsalPiece) => RehearsalPiece) => {
       if (!activePiece) return;
@@ -207,7 +191,7 @@ export default function App() {
 
   const handleImportPiece = useCallback(
     async (newPiece: RehearsalPiece) => {
-      await savePiece(newPiece).catch(() => {});
+      await savePiece(newPiece, { forceWritePdf: true, forceWriteAudio: true }).catch(() => {});
       setPieces((prev) => [newPiece, ...prev.filter((p) => p.id !== newPiece.id)]);
       setActivePieceId((prevId) => prevId ?? newPiece.id);
       showToast(`已保存《${newPiece.title}》至曲目库`);
@@ -215,21 +199,50 @@ export default function App() {
     [showToast]
   );
 
-  const handleLoadDemoPiece = useCallback(async () => {
-    const demoPack = await createDemoLibraryPieces();
-    await Promise.all(demoPack.map((d) => savePiece(d).catch(() => {})));
-    setPieces((prev) => {
-      const demoIds = new Set(demoPack.map((d) => d.id));
-      const userPieces = prev.filter((p) => !demoIds.has(p.id));
-      return [...userPieces, ...demoPack];
-    });
-    setActivePieceId((prevId) => prevId ?? demoPack[0]?.id ?? null);
-    showToast(`已恢复内置 ${demoPack.length} 首测试曲目至曲目库`);
-  }, [showToast]);
+  const handleSaveEditPiece = useCallback(
+    async (payload: PieceEditPayload) => {
+      const existing = pieces.find((p) => p.id === payload.id);
+      if (!existing) return;
+
+      const updated: RehearsalPiece = {
+        ...existing,
+        title: payload.title,
+        composer: payload.composer,
+        pdfName: payload.newPdf ? payload.newPdf.name : existing.pdfName,
+        pdfData: payload.newPdf ? payload.newPdf.data : existing.pdfData,
+        pageCount: payload.newPdf ? 1 : existing.pageCount,
+        annotationsByPage:
+          payload.newPdf && payload.clearAnnotationsOnPdfReplace
+            ? {}
+            : existing.annotationsByPage,
+        audioName: payload.newAudio ? payload.newAudio.name : existing.audioName,
+        audioData: payload.newAudio ? payload.newAudio.data : existing.audioData,
+        audioMimeType: payload.newAudio ? payload.newAudio.mimeType : existing.audioMimeType,
+        updatedAt: Date.now(),
+      };
+
+      await savePiece(updated, {
+        forceWritePdf: Boolean(payload.newPdf),
+        forceWriteAudio: Boolean(payload.newAudio),
+      });
+
+      setPieces((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+
+      if (updated.id === activePiece?.id && payload.newAudio) {
+        engine.pauseAccompaniment();
+        engine.stopMetronomeSolo();
+        engine.clearAllSegments();
+      }
+
+      showToast(`已更新曲目《${updated.title}》`);
+    },
+    [activePiece?.id, engine, pieces, showToast]
+  );
 
   const handleSelectPieceFromLibrary = useCallback(
     (pieceId: string) => {
       if (pieceId !== activePieceId) {
+        engine.pauseAccompaniment();
         engine.clearAllSegments();
         setActivePieceId(pieceId);
       }
@@ -240,19 +253,34 @@ export default function App() {
 
   const handleDeletePieceFromLibrary = useCallback(
     async (pieceId: string) => {
+      if (engine.phase !== 'idle') {
+        showToast('正在录制中，请先停止当前录制后再删除该曲目');
+        return;
+      }
+
+      const isDeletingActive = pieceId === activePiece?.id;
+      if (isDeletingActive) {
+        engine.pauseAccompaniment();
+        engine.stopMetronomeSolo();
+        engine.clearAllSegments();
+      }
+
       await deletePieceById(pieceId).catch(() => {});
       setPieces((prev) => {
         const next = prev.filter((p) => p.id !== pieceId);
-        if (pieceId === activePieceId) {
-          engine.clearAllSegments();
+        if (isDeletingActive) {
           setActivePieceId(next[0]?.id ?? null);
         }
         return next;
       });
       showToast('已从本地曲目库删除该曲目');
     },
-    [activePieceId, engine, showToast]
+    [activePiece?.id, engine, showToast]
   );
+
+  const handleBlockedDelete = useCallback(() => {
+    showToast('正在录制中，请先暂停或停止当前录制后再删除曲目');
+  }, [showToast]);
 
   // Segmented recording actions wired to PDF Score Position
   const handleStartOrContinue = useCallback(() => {
@@ -492,8 +520,11 @@ export default function App() {
         <LibraryView
           pieces={pieces}
           activePieceId={activePiece?.id ?? null}
+          isRecordingLocked={engine.phase !== 'idle'}
           onSelectPiece={handleSelectPieceFromLibrary}
+          onEditPiece={(piece) => setEditingPiece(piece)}
           onDeletePiece={handleDeletePieceFromLibrary}
+          onBlockedDelete={handleBlockedDelete}
           onOpenImport={() => setImportModalOpen(true)}
         />
       )}
@@ -538,12 +569,19 @@ export default function App() {
         onOpenExportModal={handleOpenExportModal}
       />
 
-      {/* Import & Stitch Export Modals */}
+      {/* Import, Edit & Stitch Export Modals */}
       <ImportModal
         isOpen={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         onImportPiece={handleImportPiece}
-        onLoadDemoPiece={handleLoadDemoPiece}
+      />
+
+      <EditPieceModal
+        isOpen={editingPiece !== null}
+        piece={editingPiece}
+        isCurrentActive={editingPiece !== null && editingPiece.id === activePiece?.id}
+        onClose={() => setEditingPiece(null)}
+        onSaveEdit={handleSaveEditPiece}
       />
 
       <ExportStitchModal

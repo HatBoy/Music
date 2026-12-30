@@ -18,8 +18,8 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 1500,
-      launchAutoHide: false,
+      launchShowDuration: 250,
+      launchAutoHide: true,
       showSpinner: false,
     },
     StatusBar: {

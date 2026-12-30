@@ -1,4 +1,5 @@
-import {createRoot} from 'react-dom/client';
+import './utils/webviewPolyfills';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 

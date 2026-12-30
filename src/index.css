@@ -42,7 +42,7 @@
 
   html,
   body {
-    font-family: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--studio-bg);
     color: var(--studio-text);
     letter-spacing: 0.01em;
@@ -59,7 +59,7 @@
   }
 
   .font-mono-tabular {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-family: ui-monospace, "SF Mono", "Menlo", "Roboto Mono", monospace;
     font-variant-numeric: tabular-nums;
   }
 }

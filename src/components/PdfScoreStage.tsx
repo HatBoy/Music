@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import legacyPdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import {
   BookOpen,
   Camera,
@@ -35,7 +35,24 @@ import type { DeviceLayoutMode } from '../hooks/useDeviceLayout';
 import { uid } from '../utils/format';
 import { isIOSDevice } from '../utils/mobilePlatform';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// Initialize polyfilled legacy PDF.js Worker so older Android WebView & iOS WKWebView never hit `a.toHex is not a function`
+let workerInitialized = false;
+function ensurePdfWorker(): void {
+  if (workerInitialized) return;
+  workerInitialized = true;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = legacyPdfWorkerUrl;
+  try {
+    if (typeof Worker !== 'undefined') {
+      pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(
+        new URL('../workers/pdfWorker.ts', import.meta.url),
+        { type: 'module' }
+      );
+    }
+  } catch {
+    // Fallback to legacyPdfWorkerUrl already set in workerSrc
+  }
+}
+ensurePdfWorker();
 
 export interface PdfScoreStageHandle {
   getPosition: () => { pdfPage: number; scrollRatio: number };
@@ -1241,7 +1258,7 @@ export const PdfScoreStage = React.forwardRef<PdfScoreStageHandle, PdfScoreStage
             >
               {visiblePages.map((pageNum) => (
                 <PdfPageCanvas
-                  key={`${pieceTitle}-${pageNum}`}
+                  key={`${pdfDoc.fingerprints?.[0] ?? pieceTitle}-${pageNum}`}
                   pdfDoc={pdfDoc}
                   pageNumber={pageNum}
                   scale={zoom}

@@ -94,7 +94,12 @@ async function loadAllPiecesNative(): Promise<RehearsalPiece[]> {
   return loaded;
 }
 
-async function savePieceNative(piece: RehearsalPiece): Promise<void> {
+export interface SavePieceOptions {
+  forceWritePdf?: boolean;
+  forceWriteAudio?: boolean;
+}
+
+async function savePieceNative(piece: RehearsalPiece, options?: SavePieceOptions): Promise<void> {
   const manifests = await readNativeManifestList();
   const existing = manifests.find((m) => m.id === piece.id);
   const pdfRelPath = `${NATIVE_FILES_DIR}/${piece.id}.pdf`;
@@ -102,10 +107,12 @@ async function savePieceNative(piece: RehearsalPiece): Promise<void> {
 
   // Skip rewriting heavy binary files when only annotations, page count, or scroll speed changed
   const needWritePdf =
+    Boolean(options?.forceWritePdf) ||
     !existing ||
     existing.pdfByteLength !== piece.pdfData.byteLength ||
     existing.pdfName !== piece.pdfName;
   const needWriteAudio =
+    Boolean(options?.forceWriteAudio) ||
     !existing ||
     existing.audioByteLength !== piece.audioData.byteLength ||
     existing.audioName !== piece.audioName;
@@ -225,10 +232,13 @@ export async function loadAllPieces(): Promise<RehearsalPiece[]> {
   return loadAllPiecesWeb();
 }
 
-export async function savePiece(piece: RehearsalPiece): Promise<void> {
+export async function savePiece(
+  piece: RehearsalPiece,
+  options?: SavePieceOptions
+): Promise<void> {
   if (isNativeApp()) {
     try {
-      await savePieceNative(piece);
+      await savePieceNative(piece, options);
       return;
     } catch {
       // Fallback safely to IndexedDB if filesystem call fails
