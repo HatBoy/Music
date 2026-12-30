@@ -216,7 +216,8 @@ function patchIOS() {
     log('Patched iOS Info.plist with Chinese permissions, adaptive Light/Dark status bar, Universal orientations, and TestFlight compliance.');
   }
 
-  // 2. Patch Xcode project.pbxproj for Universal iPhone + iPad (1,2), deployment target 16.0, and version/build numbers
+  // 2. Patch Xcode project.pbxproj for Universal iPhone + iPad (1,2), deployment target 16.0,
+  //    version/build numbers, and App-target-only Manual signing (avoids breaking SPM package targets)
   const pbxprojPath = path.join(iosRoot, 'App/App.xcodeproj/project.pbxproj');
   if (fs.existsSync(pbxprojPath)) {
     let pbx = fs.readFileSync(pbxprojPath, 'utf8');
@@ -226,20 +227,47 @@ function patchIOS() {
       .replace(/CURRENT_PROJECT_VERSION\s*=\s*[^;]+;/g, `CURRENT_PROJECT_VERSION = ${BUILD_NUMBER};`)
       .replace(/IPHONEOS_DEPLOYMENT_TARGET\s*=\s*[^;]+;/g, 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;');
 
-    if (process.env.APPLE_TEAM_ID) {
-      const teamId = process.env.APPLE_TEAM_ID.trim();
-      if (/DEVELOPMENT_TEAM\s*=/.test(pbx)) {
-        pbx = pbx.replace(/DEVELOPMENT_TEAM\s*=\s*[^;]*;/g, `DEVELOPMENT_TEAM = ${teamId};`);
-      } else {
-        pbx = pbx.replace(
-          /PRODUCT_BUNDLE_IDENTIFIER\s*=\s*com\.changputai\.app;/g,
-          `PRODUCT_BUNDLE_IDENTIFIER = com.changputai.app;\n\t\t\t\tDEVELOPMENT_TEAM = ${teamId};`
-        );
-      }
+    const teamId = (process.env.APPLE_TEAM_ID || '').trim();
+    const profileName = (process.env.APPLE_PROFILE_NAME || '').trim();
+    if (teamId) {
+      // Patch ONLY XCBuildConfiguration blocks belonging to the App target (which contain PRODUCT_BUNDLE_IDENTIFIER)
+      pbx = pbx.replace(
+        /(\{[^{}]*isa = XCBuildConfiguration;\s*buildSettings = \{)([\s\S]*?)(\};\s*name = (Debug|Release);\s*\})/g,
+        (fullMatch, header, settings, footer, configName) => {
+          if (!settings.includes('PRODUCT_BUNDLE_IDENTIFIER')) {
+            return fullMatch;
+          }
+          let updated = settings;
+          const setSetting = (key, val) => {
+            const re = new RegExp(`^\\s*${key}\\s*=\\s*[^;]*;`, 'm');
+            if (re.test(updated)) {
+              updated = updated.replace(re, `\t\t\t\t${key} = ${val};`);
+            } else {
+              updated = updated.replace(
+                /(PRODUCT_BUNDLE_IDENTIFIER\s*=\s*[^;]+;)/,
+                `$1\n\t\t\t\t${key} = ${val};`
+              );
+            }
+          };
+
+          setSetting('DEVELOPMENT_TEAM', teamId);
+          if (configName === 'Release' && profileName) {
+            setSetting('CODE_SIGN_STYLE', 'Manual');
+            setSetting('CODE_SIGN_IDENTITY', '"Apple Distribution"');
+            setSetting('"CODE_SIGN_IDENTITY[sdk=iphoneos*]"', '"Apple Distribution"');
+            setSetting('PROVISIONING_PROFILE_SPECIFIER', `"${profileName.replace(/"/g, '\\"')}"`);
+          }
+          return `${header}${updated}${footer}`;
+        }
+      );
     }
 
     fs.writeFileSync(pbxprojPath, pbx, 'utf8');
-    log(`Patched Xcode project.pbxproj: Universal (1,2), v${APP_VERSION} (${BUILD_NUMBER}).`);
+    log(
+      `Patched Xcode project.pbxproj: Universal (1,2), v${APP_VERSION} (${BUILD_NUMBER})${
+        teamId && profileName ? `, Manual App signing (${teamId} / ${profileName})` : ''
+      }.`
+    );
   }
 
   // 3. Patch LaunchScreen.storyboard background to systemBackgroundColor so cold start adapts to iOS Light/Dark automatically

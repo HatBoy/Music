@@ -33,8 +33,15 @@ jobs:
 
       - name: Install dependencies & build web bundle
         run: |
-          npm install
+          npm install --no-audit --no-fund --legacy-peer-deps
           npm run build
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Generate Android project & link ChangputaiNative plugin
         env:
@@ -78,7 +85,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
           else
@@ -103,11 +110,11 @@ jobs:
           cd android
           chmod +x gradlew
           if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
-            ./gradlew assembleRelease bundleRelease
+            ./gradlew assembleRelease bundleRelease --stacktrace
             cp app/build/outputs/apk/release/app-release.apk "../changputai-android-v${APP_VERSION}-b${BUILD_NUMBER}-release.apk"
             cp app/build/outputs/bundle/release/app-release.aab "../changputai-android-v${APP_VERSION}-b${BUILD_NUMBER}-release.aab"
           else
-            ./gradlew assembleDebug bundleDebug
+            ./gradlew assembleDebug bundleDebug --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk "../changputai-android-v${APP_VERSION}-b${BUILD_NUMBER}-debug.apk"
             cp app/build/outputs/bundle/debug/app-debug.aab "../changputai-android-v${APP_VERSION}-b${BUILD_NUMBER}-debug.aab"
           fi
