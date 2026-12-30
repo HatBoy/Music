@@ -1,0 +1,6 @@
+{
+  "name": "ChoralDesk 声景合录",
+  "description": "单设备合唱作业一体化录制工作台：高清 PDF 看谱标注、无耳机外放伴奏自然直录、前置摄像头分段暂停回看与无缝合并导出。",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

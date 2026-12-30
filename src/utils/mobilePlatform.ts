@@ -1,0 +1,351 @@
+/**
+ * Unified Android & iOS/iPadOS Native Capability Adapter
+ *
+ * Centralizes mobile OS interactions (iOS AudioSession mute-switch bypass & speaker routing,
+ * AudioContext interrupted-state recovery, safe-area inset measurement, and native-ready
+ * video album saving) so future PWA or Capacitor packaging only extends this single layer.
+ */
+
+import {
+  configureNativeAudioSession,
+  isNativeApp,
+  saveVideoDirectlyToNativeAlbum,
+} from './nativeBridge';
+
+export type MobileAudioSessionMode = 'playback' | 'play-and-record';
+
+interface NavigatorWithAudioSession extends Navigator {
+  audioSession?: {
+    type: 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+  };
+}
+
+let silentAudioUnlocked = false;
+let silentAudioEl: HTMLAudioElement | null = null;
+
+/** Detect iPhone / iPad (including iPadOS 13+ reporting MacIntel with multi-touch). */
+export function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isClassicIOS = /iPad|iPhone|iPod/i.test(ua);
+  const isIPadOS =
+    navigator.platform === 'MacIntel' &&
+    typeof navigator.maxTouchPoints === 'number' &&
+    navigator.maxTouchPoints > 1;
+  return isClassicIOS || isIPadOS;
+}
+
+/**
+ * Create a tiny valid 40ms silent WAV data URI for priming iOS HTML5 Media audio session
+ * on iOS < 17 where navigator.audioSession is unavailable.
+ */
+function buildSilentWavDataUrl(): string {
+  const sampleRate = 8000;
+  const numSamples = 320; // 40ms
+  const dataSize = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+/**
+ * Configure iOS audio session so accompaniment, metronome, and vocal piano:
+ * 1) Bypass the hardware silent/mute switch ('playback' / 'play-and-record')
+ * 2) Prefer the main loudspeaker instead of the quiet phone earpiece.
+ */
+export function configureMobileAudioSession(mode: MobileAudioSessionMode): void {
+  if (isNativeApp()) {
+    void configureNativeAudioSession(mode);
+  }
+  if (typeof navigator === 'undefined') return;
+  const nav = navigator as NavigatorWithAudioSession;
+  if (nav.audioSession) {
+    try {
+      nav.audioSession.type = mode;
+    } catch {
+      // Ignore if browser restricts setting audioSession.type
+    }
+  }
+}
+
+/**
+ * Prime iOS audio output channel inside a user gesture so Web Audio plays audibly
+ * even when the physical mute switch is flipped ON.
+ */
+export function primeMobileAudioPlayback(mode: MobileAudioSessionMode = 'playback'): void {
+  configureMobileAudioSession(mode);
+
+  if (!isIOSDevice() || silentAudioUnlocked || typeof document === 'undefined') {
+    return;
+  }
+
+  try {
+    if (!silentAudioEl) {
+      silentAudioEl = document.createElement('audio');
+      silentAudioEl.setAttribute('playsinline', '');
+      silentAudioEl.setAttribute('webkit-playsinline', '');
+      silentAudioEl.preload = 'auto';
+      silentAudioEl.src = buildSilentWavDataUrl();
+    }
+    const p = silentAudioEl.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        silentAudioUnlocked = true;
+      }).catch(() => {
+        // Will retry cleanly on the next user gesture
+      });
+    } else {
+      silentAudioUnlocked = true;
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+/**
+ * Safely resume a Web Audio AudioContext across Android Chrome & iOS Safari.
+ * Explicitly handles iOS Safari's proprietary 'interrupted' state (after phone calls,
+ * Siri, alarms, or switching apps), not just 'suspended'.
+ */
+export async function resumeAudioContextSafely(
+  ctx: AudioContext | null,
+  mode: MobileAudioSessionMode = 'playback'
+): Promise<void> {
+  if (!ctx) return;
+  primeMobileAudioPlayback(mode);
+  const state = ctx.state as string;
+  if (state === 'suspended' || state === 'interrupted') {
+    try {
+      await ctx.resume();
+    } catch {
+      // Non-fatal if invoked outside gesture; next tap will succeed
+    }
+  }
+}
+
+let safeAreaProbeEl: HTMLDivElement | null = null;
+
+function getSafeAreaProbe(): HTMLDivElement | null {
+  if (typeof document === 'undefined' || !document.body) return null;
+  if (safeAreaProbeEl && safeAreaProbeEl.isConnected) return safeAreaProbeEl;
+  const el = document.createElement('div');
+  el.setAttribute('aria-hidden', 'true');
+  el.style.position = 'fixed';
+  el.style.top = '0';
+  el.style.left = '0';
+  el.style.width = '0';
+  el.style.height = '0';
+  el.style.visibility = 'hidden';
+  el.style.pointerEvents = 'none';
+  el.style.paddingTop = 'env(safe-area-inset-top, 0px)';
+  el.style.paddingRight = 'env(safe-area-inset-right, 0px)';
+  el.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
+  el.style.paddingLeft = 'env(safe-area-inset-left, 0px)';
+  document.body.appendChild(el);
+  safeAreaProbeEl = el;
+  return el;
+}
+
+/**
+ * Read computed CSS safe-area insets (top/bottom/left/right) in pixels for JS layout bounds
+ * such as FloatingCameraPiP drag clamping on notched / Dynamic Island / gesture-bar devices.
+ */
+export function readSafeAreaInsets(): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { top: 0, bottom: 0, left: 0, right: 0 };
+  }
+  const probe = getSafeAreaProbe();
+  if (!probe) {
+    return { top: 0, bottom: 0, left: 0, right: 0 };
+  }
+  const styles = getComputedStyle(probe);
+  const parsePx = (value: string) => {
+    const val = parseFloat(value);
+    return Number.isFinite(val) ? Math.max(0, val) : 0;
+  };
+  return {
+    top: parsePx(styles.paddingTop),
+    bottom: parsePx(styles.paddingBottom),
+    left: parsePx(styles.paddingLeft),
+    right: parsePx(styles.paddingRight),
+  };
+}
+
+/**
+ * Create a resilient MediaRecorder instance across Android Chrome, Safari 16-18, and WebViews.
+ * Falls back gracefully if explicit bitrate/codec options are rejected by the OS encoder.
+ */
+export function createResilientMediaRecorder(
+  stream: MediaStream,
+  preferredMimeType: string,
+  videoBitsPerSecond = 2_800_000,
+  audioBitsPerSecond = 128_000
+): MediaRecorder {
+  const attempts: Array<MediaRecorderOptions | undefined> = [];
+
+  if (preferredMimeType) {
+    attempts.push({
+      mimeType: preferredMimeType,
+      videoBitsPerSecond,
+      audioBitsPerSecond,
+    });
+    attempts.push({ mimeType: preferredMimeType });
+  }
+  attempts.push({ videoBitsPerSecond, audioBitsPerSecond });
+  attempts.push(undefined);
+
+  let lastErr: unknown = null;
+  for (const opts of attempts) {
+    try {
+      return opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error('当前浏览器不支持视频录制编码');
+}
+
+/**
+ * On iOS Safari recording MP4, passing a small timeslice (e.g. 250ms) can produce fragmented
+ * headers that iOS Photos refuses to import. Starting without timeslice (or requesting final data
+ * on stop) generates clean single-moov MP4 files.
+ */
+export function startMediaRecorderCompat(recorder: MediaRecorder, mimeType: string): void {
+  const isIosMp4 = isIOSDevice() || mimeType.includes('mp4');
+  if (isIosMp4) {
+    recorder.start();
+  } else {
+    recorder.start(250);
+  }
+}
+
+export interface SaveToAlbumOutcome {
+  method: 'native-album' | 'native-share' | 'download' | 'cancelled' | 'error';
+  message: string | null;
+}
+
+/**
+ * Save a video directly to the user's Photos / Gallery:
+ * 1) Inside native Capacitor app: writes straight to iOS PHPhotoLibrary or Android MediaStore
+ *    (Movies/唱谱台) in one tap without opening a share sheet.
+ * 2) In mobile/desktop browsers: uses Web Share Level 2 with clean download fallback.
+ */
+export async function saveVideoToDeviceAlbum(params: {
+  blob?: Blob;
+  nativeFilePath?: string;
+  url: string;
+  filename: string;
+  title: string;
+  rawMimeType: string;
+}): Promise<SaveToAlbumOutcome> {
+  const { blob, nativeFilePath, url, filename, title, rawMimeType } = params;
+
+  // Path 1: Native iOS PHPhotoLibrary / Android MediaStore direct write
+  if (isNativeApp()) {
+    try {
+      const saved = await saveVideoDirectlyToNativeAlbum({
+        nativeFilePath,
+        blob,
+        filename,
+        title,
+      });
+      return {
+        method: 'native-album',
+        message: `已直接保存到${saved.albumName}，打开系统相册即可随时查看与转发。`,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('权限') || msg.includes('PERMISSION_DENIED')) {
+        return {
+          method: 'error',
+          message: '未获得系统相册写入权限，请在手机「设置 → 唱谱台 → 照片/相册」中允许访问后重试。',
+        };
+      }
+      if (!blob) {
+        return {
+          method: 'error',
+          message: `保存到系统相册失败：${msg || '请检查手机存储空间后重试'}`,
+        };
+      }
+    }
+  }
+
+  // Path 2: Browser Web Share Level 2 + download fallback
+  const fallbackMime = filename.endsWith('.mp4') ? 'video/mp4' : 'video/webm';
+  const baseMime = (rawMimeType || fallbackMime).split(';')[0].trim() || fallbackMime;
+
+  const triggerDownload = () => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  try {
+    const nav = navigator as NavigatorWithAudioSession;
+    if (blob) {
+      const videoFile = new File([blob], filename, { type: baseMime });
+      if (
+        typeof nav.share === 'function' &&
+        typeof nav.canShare === 'function' &&
+        nav.canShare({ files: [videoFile] })
+      ) {
+        await nav.share({
+          files: [videoFile],
+          title,
+        });
+        return {
+          method: 'native-share',
+          message: '已调起系统菜单：选择“存储视频 / 保存到相册”即可写入系统相册。',
+        };
+      }
+    }
+
+    triggerDownload();
+    return {
+      method: 'download',
+      message: isIOSDevice()
+        ? '已触发文件下载（在 Safari 浏览器中点击“保存到相册 → 存储视频”可直接写入苹果相册）。'
+        : '已保存至设备“下载”目录（安卓相册将自动扫描显示；桌面端可在下载文件夹查看）。',
+    };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return { method: 'cancelled', message: null };
+    }
+    triggerDownload();
+    return {
+      method: 'download',
+      message: '当前环境不支持直连相册菜单，已自动改为下载视频文件到本地。',
+    };
+  }
+}

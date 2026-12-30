@@ -1,0 +1,33 @@
+{
+  "name": "changputai-native",
+  "version": "1.0.0",
+  "description": "Native iOS (Swift/AVFoundation/Photos/AVAudioSession) and Android (Java/MediaMuxer/MediaStore/AudioManager) plugin for 唱谱台",
+  "main": "dist/esm/index.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/esm/index.d.ts",
+  "files": [
+    "android/src/main/",
+    "android/build.gradle",
+    "android/proguard-rules.pro",
+    "dist/",
+    "ios/Sources",
+    "Package.swift",
+    "ChangputaiNative.podspec"
+  ],
+  "keywords": [
+    "capacitor",
+    "plugin",
+    "native"
+  ],
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    },
+    "android": {
+      "src": "android"
+    }
+  }
+}

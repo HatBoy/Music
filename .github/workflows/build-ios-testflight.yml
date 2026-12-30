@@ -1,0 +1,216 @@
+name: Build iOS & iPadOS IPA & TestFlight (唱谱台)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: '版本号 (例如 1.1.0)'
+        required: true
+        default: '1.1.0'
+      upload_to_testflight:
+        description: '自动上传到 Apple TestFlight'
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-testflight:
+    name: Build Universal iPhone + iPad IPA & TestFlight
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install
+          npm run build
+
+      - name: Generate Universal iOS/iPadOS project & link ChangputaiNative Swift plugin
+        env:
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          rm -rf ios
+          npx cap add ios
+          npx cap sync ios
+          node scripts/configure-native.mjs --platform=ios
+
+      - name: Install 1024x1024 iOS & iPadOS App Icon (No Alpha PNG)
+        run: |
+          ICON_SRC="src/assets/images/changputai_master_icon_1798610469874.jpg"
+          APPICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          if [ -f "$ICON_SRC" ] && [ -d "$APPICON_DIR" ]; then
+            sips -s format png -c 940 940 "$ICON_SRC" --out "${APPICON_DIR}/AppIcon-512@2x.png"
+            sips -z 1024 1024 "${APPICON_DIR}/AppIcon-512@2x.png"
+            cat > "${APPICON_DIR}/Contents.json" <<'EOF'
+            {
+              "images" : [
+                {
+                  "filename" : "AppIcon-512@2x.png",
+                  "idiom" : "universal",
+                  "platform" : "ios",
+                  "size" : "1024x1024"
+                }
+              ],
+              "info" : {
+                "author" : "xcode",
+                "version" : 1
+              }
+            }
+            EOF
+          fi
+
+      - name: Import Apple Distribution Certificate & Provisioning Profile
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ci_temp_keychain_password
+        run: |
+          if [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_CERT_BASE64" ] || [ -z "$APPLE_PROVISION_PROFILE_BASE64" ]; then
+            echo "::error::缺少苹果签名凭据，请先按照 CLOUD_PACKAGING_GUIDE.md 在 GitHub Secrets 中配置 APPLE_TEAM_ID、APPLE_CERT_BASE64、APPLE_CERT_PASSWORD、APPLE_PROVISION_PROFILE_BASE64。"
+            exit 1
+          fi
+
+          CERT_PATH="$RUNNER_TEMP/distribution.p12"
+          PP_PATH="$RUNNER_TEMP/profile.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
+          echo "$APPLE_CERT_BASE64" | base64 --decode > "$CERT_PATH"
+          echo "$APPLE_PROVISION_PROFILE_BASE64" | base64 --decode > "$PP_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< $(security cms -D -i "$PP_PATH"))
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< $(security cms -D -i "$PP_PATH"))
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"${PROFILE_UUID}.mobileprovision"
+
+          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+
+      - name: Archive Universal iOS & iPadOS App
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            BUILD_TARGET="-workspace App.xcworkspace"
+          else
+            BUILD_TARGET="-project App.xcodeproj"
+            xcodebuild -resolvePackageDependencies $BUILD_TARGET -scheme App
+          fi
+
+          xcodebuild $BUILD_TARGET \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Changputai.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            archive
+
+      - name: Export Universal App Store / TestFlight IPA
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.changputai.app</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>stripSwiftSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Changputai.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
+          IPA_SRC=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
+          OUT_IPA="$RUNNER_TEMP/export/changputai-ios-ipados-v${APP_VERSION}-b${BUILD_NUMBER}.ipa"
+          if [ "$IPA_SRC" != "$OUT_IPA" ]; then
+            cp "$IPA_SRC" "$OUT_IPA"
+          fi
+          echo "FINAL_IPA_PATH=$OUT_IPA" >> "$GITHUB_ENV"
+
+      - name: Save downloadable IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: changputai-ios-ipados-ipa
+          path: ${{ env.FINAL_IPA_PATH }}
+          retention-days: 30
+
+      - name: Upload Universal IPA to Apple TestFlight
+        if: ${{ github.event.inputs.upload_to_testflight != 'false' }}
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
+        run: |
+          if [ -z "$ASC_API_KEY_ID" ] || [ -z "$ASC_API_ISSUER_ID" ] || [ -z "$ASC_API_KEY_BASE64" ]; then
+            echo "::error::IPA 已成功导出并保存至 Artifacts，但缺少 TestFlight 上传凭据（ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_BASE64）。"
+            exit 1
+          fi
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_API_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_API_KEY_ID}.p8
+          xcrun altool --upload-app \
+            -f "$FINAL_IPA_PATH" \
+            -t ios \
+            --apiKey "$ASC_API_KEY_ID" \
+            --apiIssuer "$ASC_API_ISSUER_ID"
+
+      - name: Write build summary
+        if: always()
+        env:
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          UPLOAD_TF: ${{ github.event.inputs.upload_to_testflight }}
+        run: |
+          {
+            echo "## 唱谱台 iOS & iPadOS 通用包构建摘要"
+            echo "- **版本号**：\`v${APP_VERSION}\` (Build \`${BUILD_NUMBER}\`)"
+            echo "- **设备支持**：iPhone + iPad Universal（iOS 16+，含 AVFoundation 原生无损拼接与相册直存）"
+            echo "- **IPA 产物**：可在页面底部 **Artifacts** 下载 \`changputai-ios-ipados-ipa\`"
+            if [ "$UPLOAD_TF" != "false" ]; then
+              echo "- **TestFlight**：已触发自动上传，约 5–10 分钟后可在 App Store Connect → TestFlight 中分发给合唱团成员。"
+            else
+              echo "- **TestFlight**：本次已选择仅导出 IPA，未自动上传 TestFlight。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
