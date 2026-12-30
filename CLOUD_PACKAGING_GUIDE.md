@@ -30,9 +30,15 @@
 
 ---
 
-## 第三步：一键云端构建 iPhone + iPad 通用 IPA 并直传 TestFlight
+## 第三步：一键云端构建 iPhone + iPad 通用 IPA（支持零凭据体验 & TestFlight 正式分发）
 
-苹果端只需一次性在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置以下 7 个 Secret：
+苹果端支持**两种模式自动切换**：
+
+### 模式 A：零凭据直接出包（无需配置 Secrets、无需付费苹果开发者账号）
+直接打开 GitHub → **Actions** → 选择 **Build iOS & iPadOS IPA & TestFlight (唱谱台)** → 点击 **Run workflow**。云端 `macos-15` 会自动编译出完整的 iPhone + iPad 通用未签名安装包 **`changputai-ios-ipados-ipa`**（含全部原生 AVFoundation 插件），下载后在 Windows / Mac 上使用 **Sideloadly / AltStore / 爱思助手** 配合普通免费 Apple ID 即可安装到真机。
+
+### 模式 B：配置 7 个 Secrets 开启正式签名并自动上传 TestFlight
+如需通过苹果官方 **TestFlight** 向合唱团成员免工具一键分发，在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置以下 7 个 Secret 后重新运行即可自动切换：
 
 | Secret 名称 | 来源与填写说明 |
 | :--- | :--- |
@@ -49,9 +55,7 @@
 > [Convert]::ToBase64String([IO.File]::ReadAllBytes("文件路径")) | Set-Clipboard
 > ```
 
-### 触发构建、下载 IPA 与 TestFlight 分发
+### 获取产物与分发
 
-1. 打开 GitHub → **Actions** → 选择 **Build iOS & iPadOS IPA & TestFlight (唱谱台)** → 点击 **Run workflow**（默认勾选自动上传 TestFlight）。
-2. 云端 `macos-15` 机器会自动编译包含 **AVFoundation 无损拼接 / 相册直存 / AVAudioSession 外放锁定** 的 iPhone + iPad 通用包：
-   - **IPA 产物保留**：始终在页面底部 **Artifacts** 区域保留 **`changputai-ios-ipados-ipa`** 供下载留档。
-   - **TestFlight 直传**：自动上传至你的 App Store Connect → TestFlight，约 5–10 分钟后即可通过 TestFlight 链接邀请合唱团成员在 iPhone 和 iPad 一键安装。
+1. 打开 GitHub → **Actions** → 选择 **Build iOS & iPadOS IPA & TestFlight (唱谱台)** → 点击 **Run workflow**。
+2. 构建完成后，始终可在页面底部 **Artifacts** 下载 **`changputai-ios-ipados-ipa`**；若已配置苹果 Secrets，还将自动上传至你的 **App Store Connect → TestFlight**。

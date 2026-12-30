@@ -8,7 +8,7 @@ on:
         required: true
         default: '1.1.0'
       upload_to_testflight:
-        description: '自动上传到 Apple TestFlight'
+        description: '自动上传到 Apple TestFlight（仅在已配置苹果签名 Secrets 时生效）'
         type: boolean
         default: true
   push:
@@ -29,24 +29,30 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Import Apple Distribution Certificate & Provisioning Profile
+      - name: Check Apple signing credentials
+        id: signing
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
-          KEYCHAIN_PASSWORD: ci_temp_keychain_password
         run: |
-          MISSING=""
-          [ -z "$APPLE_TEAM_ID" ] && MISSING="$MISSING APPLE_TEAM_ID"
-          [ -z "$APPLE_CERT_BASE64" ] && MISSING="$MISSING APPLE_CERT_BASE64"
-          [ -z "$APPLE_CERT_PASSWORD" ] && MISSING="$MISSING APPLE_CERT_PASSWORD"
-          [ -z "$APPLE_PROVISION_PROFILE_BASE64" ] && MISSING="$MISSING APPLE_PROVISION_PROFILE_BASE64"
-          if [ -n "$MISSING" ]; then
-            echo "::error::缺少以下苹果签名 Secrets:${MISSING}。请按 CLOUD_PACKAGING_GUIDE.md 在仓库 Settings -> Secrets and variables -> Actions 中配置。"
-            exit 1
+          if [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_CERT_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_PROVISION_PROFILE_BASE64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "检测到完整苹果签名 Secrets，将构建正式签名 Release IPA。"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未检测到苹果签名 Secrets（APPLE_TEAM_ID / APPLE_CERT_BASE64 / APPLE_CERT_PASSWORD / APPLE_PROVISION_PROFILE_BASE64），将自动切换为免证书构建模式，输出可用于 Sideloadly / AltStore / 爱思助手 安装的通用未签名 IPA。"
           fi
 
+      - name: Import Apple Distribution Certificate & Provisioning Profile
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ci_temp_keychain_password
+        run: |
           CERT_PATH="$RUNNER_TEMP/distribution.p12"
           PP_PATH="$RUNNER_TEMP/profile.mobileprovision"
           PLIST_PATH="$RUNNER_TEMP/profile.plist"
@@ -114,14 +120,25 @@ jobs:
             EOF
           fi
 
-      - name: Archive Universal iOS & iPadOS App
+      - name: Resolve Swift Package Manager dependencies
+        run: |
+          cd ios/App
+          if [ ! -d "App.xcworkspace" ]; then
+            xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App
+          fi
+
+      - name: Archive & Export Signed Universal IPA
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
             BUILD_TARGET="-workspace App.xcworkspace"
           else
             BUILD_TARGET="-project App.xcodeproj"
-            xcodebuild -resolvePackageDependencies $BUILD_TARGET -scheme App
           fi
 
           # Manual signing is configured strictly on the App target in project.pbxproj so SPM targets compile cleanly
@@ -132,12 +149,6 @@ jobs:
             -archivePath "$RUNNER_TEMP/Changputai.xcarchive" \
             archive
 
-      - name: Export Universal App Store / TestFlight IPA
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -168,10 +179,47 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
 
           IPA_SRC=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
-          OUT_IPA="$RUNNER_TEMP/export/changputai-ios-ipados-v${APP_VERSION}-b${BUILD_NUMBER}.ipa"
+          OUT_IPA="$RUNNER_TEMP/export/changputai-ios-ipados-v${APP_VERSION}-b${BUILD_NUMBER}-signed.ipa"
           if [ "$IPA_SRC" != "$OUT_IPA" ]; then
             cp "$IPA_SRC" "$OUT_IPA"
           fi
+          echo "FINAL_IPA_PATH=$OUT_IPA" >> "$GITHUB_ENV"
+
+      - name: Build Unsigned Universal IPA (Zero-Secret Fallback for Sideloadly / AltStore)
+        if: steps.signing.outputs.signed != 'true'
+        env:
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            BUILD_TARGET="-workspace App.xcworkspace"
+          else
+            BUILD_TARGET="-project App.xcodeproj"
+          fi
+
+          xcodebuild $BUILD_TARGET \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+          APP_BUNDLE="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "::error::未找到编译产物 App.app"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa_stage/Payload" "$RUNNER_TEMP/export"
+          cp -R "$APP_BUNDLE" "$RUNNER_TEMP/ipa_stage/Payload/App.app"
+          OUT_IPA="$RUNNER_TEMP/export/changputai-ios-ipados-v${APP_VERSION}-b${BUILD_NUMBER}-unsigned.ipa"
+          (cd "$RUNNER_TEMP/ipa_stage" && zip -qry "$OUT_IPA" Payload)
           echo "FINAL_IPA_PATH=$OUT_IPA" >> "$GITHUB_ENV"
 
       - name: Save downloadable IPA Artifact
@@ -181,16 +229,16 @@ jobs:
           path: ${{ env.FINAL_IPA_PATH }}
           retention-days: 30
 
-      - name: Upload Universal IPA to Apple TestFlight
-        if: ${{ github.event.inputs.upload_to_testflight != 'false' }}
+      - name: Upload Signed Universal IPA to Apple TestFlight
+        if: steps.signing.outputs.signed == 'true' && github.event.inputs.upload_to_testflight != 'false'
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
         run: |
           if [ -z "$ASC_API_KEY_ID" ] || [ -z "$ASC_API_ISSUER_ID" ] || [ -z "$ASC_API_KEY_BASE64" ]; then
-            echo "::error::IPA 已成功导出并保存至 Artifacts，但缺少 TestFlight 上传凭据（ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_BASE64）。"
-            exit 1
+            echo "::warning::正式签名 IPA 已成功导出并保存至 Artifacts，但尚未配置 TestFlight 上传凭据（ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_BASE64），已跳过自动上传。"
+            exit 0
           fi
           mkdir -p ~/.appstoreconnect/private_keys
           echo "$ASC_API_KEY_BASE64" | tr -d '\r\n ' | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_API_KEY_ID}.p8
@@ -205,6 +253,7 @@ jobs:
         env:
           APP_VERSION: ${{ github.event.inputs.app_version || '1.1.0' }}
           BUILD_NUMBER: ${{ github.run_number }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
           UPLOAD_TF: ${{ github.event.inputs.upload_to_testflight }}
         run: |
           {
@@ -212,9 +261,13 @@ jobs:
             echo "- **版本号**：\`v${APP_VERSION}\` (Build \`${BUILD_NUMBER}\`)"
             echo "- **设备支持**：iPhone + iPad Universal（iOS 16+，含 AVFoundation 原生无损拼接与相册直存）"
             echo "- **IPA 产物**：可在页面底部 **Artifacts** 下载 \`changputai-ios-ipados-ipa\`"
-            if [ "$UPLOAD_TF" != "false" ]; then
-              echo "- **TestFlight**：已触发自动上传，约 5–10 分钟后可在 App Store Connect → TestFlight 中分发给合唱团成员。"
+            if [ "$IS_SIGNED" = "true" ]; then
+              echo "- **签名模式**：正式 Apple Distribution 签名 Release IPA"
+              if [ "$UPLOAD_TF" != "false" ]; then
+                echo "- **TestFlight**：已触发自动上传，约 5–10 分钟后可在 App Store Connect → TestFlight 分发安装。"
+              fi
             else
-              echo "- **TestFlight**：本次已选择仅导出 IPA，未自动上传 TestFlight。"
+              echo "- **签名模式**：免证书通用未签名 IPA（无需 \$99 开发者账号）"
+              echo "- **安装方式**：下载解压后的 \`.ipa\` 文件，在 Windows / Mac 上用 **Sideloadly / AltStore / 爱思助手** 配合任意免费 Apple ID 即可直接安装到 iPhone 与 iPad；若后续需要官方 TestFlight 自动分发，按 \`CLOUD_PACKAGING_GUIDE.md\` 补齐 7 个苹果 Secrets 后重新运行即可。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
