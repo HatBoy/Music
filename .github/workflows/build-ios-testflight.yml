@@ -103,21 +103,21 @@ jobs:
             sips -s format png -c 940 940 "$ICON_SRC" --out "${APPICON_DIR}/AppIcon-512@2x.png"
             sips -z 1024 1024 "${APPICON_DIR}/AppIcon-512@2x.png"
             cat > "${APPICON_DIR}/Contents.json" <<'EOF'
-            {
-              "images" : [
-                {
-                  "filename" : "AppIcon-512@2x.png",
-                  "idiom" : "universal",
-                  "platform" : "ios",
-                  "size" : "1024x1024"
-                }
-              ],
-              "info" : {
-                "author" : "xcode",
-                "version" : 1
+          {
+            "images" : [
+              {
+                "filename" : "AppIcon-512@2x.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
               }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
             }
-            EOF
+          }
+          EOF
           fi
 
       - name: Resolve Swift Package Manager dependencies
